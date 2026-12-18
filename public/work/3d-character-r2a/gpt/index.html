@@ -68,7 +68,8 @@ const silk=0xfffcff, pearl=0xf6f2ff, lilac=0xdcd2f1,inner=0xc0afd9,shadow=0x9785
 function group(parent,x=0,y=0,z=0){let g=new T.Group();parent.add(g);g.position.set(x,-y,z);return g}
 function pivot(parent,x,y,z){let hinge=group(parent,x,y,z);let g=group(hinge,-x,-y,-z);g.hinge=hinge;return g}
 const root=group(scene), waist=pivot(root,0,540,0),head=pivot(waist,0,238,0);
-const motion={value:new T.Vector4()},bend={value:new T.Vector4()},px={value:1},rootTurn={value:new T.Matrix3()};
+const motion={value:new T.Vector4()},bend={value:new T.Vector4()},px={value:1},rootTurn={value:new T.Matrix3()},waistTurn={value:new T.Matrix3()};
+const armLeft={value:new T.Matrix3()},armRight={value:new T.Matrix3()};
 
 // All construction coordinates use x across, y down and z toward the viewer.
 const batches=new Map();
@@ -82,9 +83,16 @@ function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
   if(typeof c=='number')c=rgb(c);
   let d=deform?deform(p,u,v):[0,0,0];
   b.p.push(p[0],-p[1],p[2]);b.c.push(c[0],c[1],c[2]);let attr=line;
+  if(kind===7&&g===waist)attr*=1-.33*sm((p[1]-295)/38);
   if(flex===5||flex===6){
    let cy=flex===5?195+3.2*cos((abs(p[0])-32)*.14):p[1]+p[3];
-   attr=faceZ(p[0],cy)+(flex===5?.95:2.15)
+   attr=faceZ(p[0],cy)+(flex===5?.43:lidHeight(abs(p[0])))
+  }
+  // Correct the depth of the lip at mid-expression as the mouth opens.
+  if(flex===7&&p[1]>218){
+   let [x,y]=p,t=.36;
+   let chord=mix(faceZ(x,y),faceZ(x+d[0],y+d[1]),t);
+   p[3]=max(0,faceZ(x+t*d[0],y+t*d[1])-chord)/(t*(1-t))
   }
   b.a.push(kind,attr,flex,p[3]||0);b.d.push(d[0],-d[1],d[2]);
   if(j<nv&&i<nu){
@@ -99,7 +107,7 @@ const vertex=`
  varying vec3 N,C,P;
  varying vec4 D;
  uniform vec4 motion,bend;
- uniform mat3 rootTurn;
+ uniform mat3 rootTurn,waistTurn,armLeft,armRight;
  uniform float pix;
  void main(){
   vec3 q=position;
@@ -112,6 +120,8 @@ const vertex=`
    q.x+=k*(15.*sin(1.7*t-y*.007+q.z*.012)+6.*sin(2.73*t-y*.012)) + k*bend.x*smoothstep(0.,135.,abs(q.x))*sign(q.x)*21.;
    q.z+=k*(14.*cos(1.36*t-y*.009+q.x*.014)-15.*bend.x);
   }else if(f==2.0){ // train
+   vec3 pivot=vec3(0.,-540.,0.);
+   q=mix(pivot+waistTurn*(q-pivot),q,smoothstep(535.,626.,y));
    float k=smoothstep(570.,1370.,y);
    q.x+=k*(8.*sin(t*1.42-y*.009+q.z*.007)+bend.x*clamp(q.x/110.,-1.,1.)*12.);
    q.z+=k*(10.*cos(1.53*t+q.x*.013-y*.006));
@@ -133,7 +143,7 @@ const vertex=`
    q=mix(q,vec3(q.x,-(195.+3.2*cos((abs(q.x)-32.)*.14)),detail.y),blink);
   }else if(f==6.0){
    q=mix(q+delta*s,vec3(q.x,position.y-detail.w,detail.y),blink);
-  }else if(f==7.0){q+=delta*s;}
+  }else if(f==7.0){q+=delta*s;q.z+=detail.w*s*(1.-s);}
   else if(f==8.0||f==9.0){
    // Resolve gravity in sleeve space. The cuff stays on the limb.
    vec3 down=-vec3(modelMatrix[0].y,modelMatrix[1].y,modelMatrix[2].y);
@@ -147,10 +157,19 @@ const vertex=`
    q.y+=max(down.y,0.)*drape*29.;
    q.z+=drape*6.*sin(t*2.2+q.x*.03);
   }
-  vec4 mv=modelViewMatrix*vec4(q,1.);
   float wt=f==3.?wing:(f==4.?bend.y:0.);
   vec3 localN=mix(normal,extendedNormal,wt);
   if(f==1.) localN=mix(rootTurn*normal,normal,smoothstep(220.,435.,y));
+  if(f==2.) localN=mix(waistTurn*normal,normal,smoothstep(535.,626.,y));
+  // Bind the shoulder cap gradually, reaching the rigid arm above the cuff.
+  if(f==10.||f==11.){
+   vec3 shoulder=vec3(f==10.?-87.:87.,-321.,1.);
+   mat3 joint=armRight;
+   if(f==10.)joint=armLeft;
+   q=mix(q,shoulder+joint*(q-shoulder),detail.w);
+   localN=mix(localN,joint*localN,detail.w);
+  }
+  vec4 mv=modelViewMatrix*vec4(q,1.);
   vec3 n=normalize(normalMatrix*localN);
   #ifdef INK
     mv.xy+=n.xy*max(detail.y,min(1.62,detail.y*1.28)*pix*.84);
@@ -172,6 +191,7 @@ const frag=`
   c=mix(vec3(.135,.075,.22),C,.26);
   if(mode==1.) c=vec3(.58,.35,.44);
   if(mode==2.) c=mix(c,vec3(.62,.52,.74),.62);
+  if(mode>6.5)c=mix(c,mix(vec3(.60,.53,.70),C,.16),smoothstep(295.,333.,P.y));
   if(mode>5.5 && mode<6.5) c=mix(vec3(.625,.55,.724),C,.18);
  #else
   float l=dot(n,normalize(vec3(-.43,.78,.62)));
@@ -180,6 +200,10 @@ const frag=`
   float h=dot(n,normalize(vec3(-.34,.39,.86)));
   vec3 shade=mix(vec3(.64,.58,.78),vec3(.825,.79,.91),b);
   if(mode==1.){shade=mix(vec3(.89,.67,.71),vec3(.99,.875,.88),b);a=smoothstep(.08,.21,l);}
+  if(mode==1. && D.z>9.5){
+   shade=mix(vec3(.936,.781,.8),vec3(.995,.90,.89),smoothstep(-.54,-.14,l));
+   a=smoothstep(-.035,.31,l);
+  }
   if(mode==2.){
    float fringe=smoothstep(5.,60.,P.z)*(1.-smoothstep(228.,320.,P.y));
    shade=mix(vec3(.63,.56,.79),vec3(.835,.79,.93),b);
@@ -191,6 +215,10 @@ const frag=`
   }
   if(mode==3.)shade=mix(vec3(.4,.34,.52),vec3(.75,.69,.84),b);
   c*=mix(shade,vec3(1.),a)*(.962+.044*l);
+  if(mode==1. && D.z<.5 && P.y>212. && P.y<262.){
+    float jaw=smoothstep(212.,239.,P.y)*(1.-smoothstep(32.,60.,P.z));
+    c=mix(c,C*mix(vec3(.913,.754,.777),vec3(.998,.974,.971),smoothstep(-.45,.36,l)),.78*jaw);
+  }
   if(mode==1. && P.y>105. && P.y<261.5 && P.z>32.){
     // Soft fill across the forehead and cheeks, fading at the jaw.
     float face=smoothstep(32.,52.,P.z)*(1.-smoothstep(47.,70.,abs(P.x)));
@@ -200,17 +228,25 @@ const frag=`
     c=mix(c,fill,face*(.83+.16*brow));
   }
   c+=vec3(.91,.86,1.)*rim*(mode==1.?.08:.17);
-  if(mode==0.) c+=vec3(1.)*pow(max(0.,h),26.)*.047;
+  if(mode==0. || mode>6.5) c+=vec3(1.)*pow(max(0.,h),26.)*.047;
   if(mode==2.){
     float gleam=sin(P.y*.038+P.x*.014+P.z*.032+sin(P.x*.045)*.7);
     c+=vec3(1.,.98,1.)*(.041*smoothstep(.65,.99,gleam)*smoothstep(.25,.84,h)+.051*max(0.,h));
   }
   if(mode==3.)c+=vec3(.95,.98,1.)*(.39*smoothstep(.75,.86,h)+.37*pow(max(h,0.),33.)+.21*smoothstep(.05,.18,abs(n.y))*(1.-smoothstep(.18,.28,abs(n.y))));
-  // Only the forelocks use this soft silver finish.
+  // Soft silver finish shared by the fringe and the loose waves.
   if(mode>5.5 && mode<6.5){
    float silverLight=smoothstep(-.52,.58,l);
    vec3 lilac=mix(vec3(.871,.835,.954),vec3(1.),silverLight);
    c=C*lilac+vec3(.014,.013,.017)*smoothstep(.54,.98,h);
+  }
+  // Satin has a broad diffuse transition, with a faint silver grazing light.
+  if(mode>6.5){
+   float clothLight=.74*smoothstep(-.64,.77,l)+.26*smoothstep(-.07,.36,l);
+   vec3 fabric=C*mix(vec3(.82,.792,.904),vec3(.998,.997,1.),clothLight);
+   fabric+=vec3(.017,.016,.02)*smoothstep(.54,.99,h)+vec3(.042*rim);
+   float amount=D.z>7.5?1.:smoothstep(295.,331.,P.y);
+   c=mix(c,fabric,amount);
   }
   if(mode==4.)c=C;
   if(mode==5.){ // sclera and iris on a curved eye surface
@@ -236,7 +272,7 @@ const frag=`
  #endif
  gl_FragColor=vec4(c,1.);
  }`;
-const material=outline=>new T.ShaderMaterial({defines:outline?{INK:1}:{},uniforms:{motion,bend,pix:px,rootTurn},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
+const material=outline=>new T.ShaderMaterial({defines:outline?{INK:1}:{},uniforms:{motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
 const toon=material(false),outline=material(true);
 function bake(){
  for(let [g,b] of batches){
@@ -292,30 +328,43 @@ function headrow(y){
  let i=0;while(i<skull.length-2&&skull[i+1][0]<y)i++;
  return curve(skull,(i+cl((y-skull[i][0])/(skull[i+1][0]-skull[i][0])))/(skull.length-1))
 }
+// Depth only: keep the front silhouette, iris centres and expression guides.
+function jawDepth(y){return 4.45*sm((y-236)/23)}
 function faceZ(x,y,row=headrow(y)){
- let e=cl(abs(x)/row[1]);
- return row[3]+row[2]*pow(max(0,1-e*e),.39)+3.2*bell(x/5.8)*bell((y-210)/6.8)+1.7*bell(x/7.5)*bell((y-202)/14)+2*bell((y-231.6)/7)*bell(x/15)
+ let e=cl(abs(x)/row[1]),front=pow(max(0,1-e*e),.39);
+ let temple=bell((abs(x)-27)/18),axis=bell(x/15);
+ let orbit=temple*(.58*bell((y-177)/7)-1.48*bell((y-191)/11));
+ let cheek=2.75*bell((abs(x)-31)/20)*bell((y-215)/16);
+ let brow=axis*(.54*bell((y-161)/21)-1.24*bell((y-190)/10.5));
+ let bridge=3.8*bell(x/8.3)*bell((y-204.3)/10.7);
+ let tip=4.92*bell(x/6.2)*bell((y-210.7)/5.4);
+ let chin=5.3*sm((y-204)/32)*(1-.82*sm((y-238)/21))*bell(x/27);
+ let lips=axis*(1.17*bell((y-225.7)/6.4)+2.04*bell((y-230.65)/3.4)+1.69*bell((y-236.6)/2.7));
+ let profile=axis*(.57*bell((y-251)/6.5)-.48*bell((y-222)/4.9));
+ return row[3]+jawDepth(y)+front*(row[2]+orbit+cheek+brow+bridge+tip+chin+lips+profile)
 }
-// Preserve clearance under the chin at the raised sides of the collar.
-function chinTuck(y,z){return 4.9*sm((y-236)/22)*(1-sm((z-31)/16))}
-// Retain the original rings above the jaw; sample the curved chin more finely.
-grid(head,100,106,(u,v)=>{
- let ring=v*106;
- let y=ring<=66?62+195*ring/90:261.5-56.5*pow(max(0,(106-ring)/40),1.4);
+function chinTuck(y,z){return 5.2*sm((y-229)/27)*(1-sm((z-12)/40))}
+grid(head,144,150,(u,v)=>{
+ let ring=v*150;
+ let y=ring<=54?62+117*ring/54:261.5-82.5*pow(max(0,(150-ring)/96),1.34);
  let q=headrow(y),x=sin(u*tau)*q[1];
- let z=cos(u*tau)>0?faceZ(x,y,q):q[3]+q[2]*cos(u*tau);
+ let z=cos(u*tau)>0?faceZ(x,y,q):q[3]+jawDepth(y)+q[2]*cos(u*tau);
  return [x,y-chinTuck(y,z),z]
 },(u,v,[x,y,z])=>{
  let k=bell((abs(x)-42)/19)*bell((y-207)/10.5);
  return tint(tint(0xfff9f6,0xffbdc0,z>30?k*.21:0),0xd7cff4,sm((189-y)/52)*.245)
 },1,1.34,true);
+function lidHeight(x){
+ let arc=sin(PI*cl((x-13.3)/39));
+ return .98+.48*arc+.35*sm((x-44)/13)
+}
 for(let s of sides){
  const at=(x,y,k=1)=>[s*x,y,faceZ(x,y)+k];
  // Ease the lid down across the iris, keeping the 39-unit span and a soft arch.
  function corner(t){return 191.7-5.6*t-.42*sm((t-.74)/.26)}
  function upper(t){return corner(t)-4.45*pow(sin(t*PI),.83)}
  function bottom(t){return corner(t)+12.62*pow(sin(t*PI),.72)}
- function eyes(t,v=0){let x=13.3+39*t,y=mix(upper(t),bottom(t),v);return [...at(x,y,1.2+2*sin(v*PI)*sin(t*PI)),v]}
+ function eyes(t,v=0){let x=13.3+39*t,y=mix(upper(t),bottom(t),v);return [...at(x,y,.56+1.47*sin(v*PI)*sin(t*PI)),v]}
  // The lash, liner and sclera share the same open and closed eyelids.
  function lidDelta(p,t,v){
   let dy=(-6+10*v)*sin(PI*t),x=abs(p[0]);
@@ -329,7 +378,7 @@ for(let s of sides){
   let x=13.3+39*t,y=top?upper(t):bottom(t);
   let b=(top?5.05:.48)*pow(max(.0001,sin(t*PI)),.54)*(.48+.86*t);
   y+=wide*b*(top?-1:1);
-  return [...at(x,y,2.1),195+3.2*cos((x-32)*.14)-y+(top?-wide*b*.78:wide*b*.47)]
+  return [...at(x,y,lidHeight(x)),195+3.2*cos((x-32)*.14)-y+(top?-wide*b*.78:wide*b*.47)]
  };
  for(let top of [true,false]){
   deform=(p,t)=>lidDelta(p,t,top?0:1);
@@ -339,7 +388,7 @@ for(let s of sides){
  function lash(points,color,bottom=false){
   deform=p=>lidDelta(p,cl((abs(p[0])-13.3)/39),bottom?1:0);
   grid(head,20,2,(u,v)=>{
-   let [x,y,w]=curve(points,u);return [...at(x,y-w*v,2.6),195+3.2*cos((x-32)*.14)-y+(x>51?(51-x)*.44:0)]
+   let [x,y,w]=curve(points,u);return [...at(x,y-w*v,lidHeight(x)+.39),195+3.2*cos((x-32)*.14)-y+(x>51?(51-x)*.44:0)]
   },color,4)
  }
  lash([[35,184.3,0],[42,184.35,2.4],[47,185.1,3.55],[50.8,185.35,3.4],[54,182.7,1.05],[58,181.15,0]],0x392441);
@@ -353,10 +402,14 @@ for(let s of sides){
  grid(head,32,2,(t,w)=>{
   let x=12+t*39,y=188-t*6-5.1*sin(t*PI)-.45*sm((t-.76)/.24)-.65*sin(t*PI)*w;return at(x,y,.94)
  },0xd29197,4);
- deform=(p,t)=>liftBrow(p,-8+9*t);
- grid(head,32,2,(t,w)=>{
-  let x=12+t*38,y=165-1.7*sin(PI*t)-.9*t-w*1.22*pow(sin(PI*t),.55);return at(x,y,1.65)
- },0xc4939e,4);
+ // Follow the brow ridge with a soft inner edge and a tapered tail.
+ const brow=[[13.3,166.05,.23],[17,165.73,1.06],[25.4,164.72,1.34],
+  [34.8,164.05,1.12],[42,165.2,.68],[49.7,167.55,.02]];
+ deform=p=>liftBrow(p,-7.7+7.9*sm((abs(p[0])-13.3)/36.4));
+ grid(head,48,4,(t,w)=>{
+  let [x,y,width]=curve(brow,t);
+  return at(x,y+(.5-w)*width,1.55)
+ },(t,w)=>tint(0xdaaeb0,0xad8194,sm(t/.35)*(.76+.16*w)*(1-.52*sm((t-.65)/.35))),4);
  deform=null;flex=0;
  ball(head,...at(39,205.3,1.2),1.65,.7,.42,0xfffbf8,4);
 }
@@ -375,7 +428,7 @@ function lip(u,v,open=false){
  let t=2*u-1,x=(open?8.19:8.4)*t;
  let y=mouthY+(open?(v-.49)*19*sqrt(max(0,1-t*t)):
   -.98*t*t+.12*bell(t/.35)+.38*(v-.5)*sin(u*PI));
- return [x,y,faceZ(x,y)+(open?1.35:1.3)]
+ return [x,y,faceZ(x,y)+(open?1.15:.62)]
 }
 deform=(p,u,v)=>sub(lip(u,v,true),p);
 grid(head,40,24,lip,(u,v)=>tint(0x853851,0xffacac,sm((v-.46-(u-.5)**2*.72)*5)),4);
@@ -385,7 +438,7 @@ for(let v of [0,1]){
 }
 const glintY=mouthY+3.6;
 deform=()=>[0,8.3,faceZ(0,glintY+8.3)-faceZ(0,glintY)];
-ball(head,0,glintY,faceZ(0,glintY)+.6,2.35,.56,.3,0xffffff,4);
+ball(head,0,glintY,faceZ(0,glintY)+.82,2.35,.56,.3,0xffffff,4);
 flex=0;deform=null;
 // Swept ears with recessed concha
 for(let s of sides){
@@ -434,6 +487,74 @@ function lock(g,pts,base=pearl,style=1){
   }
  }
 }
+// Preserve the existing guide and its longest tip. Divide its width into
+// a flattened main lock, an overlapping fold and a lighter trailing strand.
+function silkWave(g,path,tone,depthSide,count,seed){
+ const pts=path.map(p=>[...p.slice(0,4),p[4]??p[3]*.66]);
+ const close=g===head,extent=max(...pts.map(p=>p[3]));
+ const phase=seed*2.39996,side=sin(phase+.31)>0?1:-1;
+ const n=min(120,(pts.length-1)*(close?10:8));
+ for(let part=0;part<count;part++){
+  let fine=part===2||(part===1&&extent<15);
+  let shift=part===0?0:part===1?.058+.028*cos(phase):.12+.052*sin(phase);
+  const strip=seq(n,v=>{
+   let t=v-shift*sm((v-.42)/.58);
+   let [p,h,w]=frame(pts,t),r=max(.06,p[3]),d=max(.06,p[4]);
+   let blend=sm(v/.24),end=sm((v-.68)/.32),flow=phase+v*(close?6.2:11.4);
+   let split=(extent<15?.104:.275)+.056*sin(flow)+.031*cos(1.67*flow);
+   let x=0,z=0,rx=r,rz=d*.68;
+   if(count>1){
+    if(part===0){
+     let offset=split*blend*(1-.74*end);
+     x=-side*r*offset;
+     rx=r*(1-offset);
+     z=d*depthSide*.18;
+    }else{
+     let cut=1-sm((v-(fine?.74:.82))/(fine?.26:.18));
+     let width=fine?.167+.048*sin(flow+.8):.395+.084*sin(flow+.9);
+     let reach=part===2?-.57+.32*sin(flow*.83):1-width+.092*sin(flow*1.42);
+     let flick=end*extent*(part===2?-.245:.26)*(.85+.4*cos(phase));
+     flick+=extent*(fine?.11:.14)*sin(PI*end)*sin(phase+part*2);
+     x=side*(r*reach*blend+flick);
+     z=depthSide*(d*(fine?.75+.08*cos(flow):.22+.26*cos(flow))*blend);
+     rx=r*width*mix(1,.29+.71*cut,end)*(.12+.88*blend);
+     rz=d*(fine?.21:.49)*mix(1,.25+.75*cut,end)*(.12+.88*blend)
+    }
+   }
+   if(!close){
+    let body=sm((p[1]-196)/123);
+    // Twist the split strands around the wave instead of laying them side by side.
+    rz*=1+body*(.17+.09*cos(flow+part));
+    if(part)z+=body*d*(.31*sin(flow+part*1.8)+.13*depthSide)*blend
+   }
+   let root=pts[0][3]>5?sm(v/.085):1;
+   let cap=sqrt(max(0,1-cl((v-.946)/.054)**2))*root;
+   let pos=add(xyz(p),add(mul(h,x),mul(w,z)));
+   return {pos,w,rx:max(fine?.32:.45,rx)*cap,rz:max(.19,rz)*cap}
+  });
+  // Follow the offset curve so that curled tips keep a round edge.
+  const frames=strip.map(({pos,w,rx,rz},j)=>{
+   let tangent=unit(sub(strip[min(n,j+1)].pos,strip[max(0,j-1)].pos));
+   let across=unit(cross(tangent,w)),normal=cross(across,tangent);
+   let angle=.14*sin(j/n*7.5+phase+part)-.0035*pos[0]*(close?1:.13);
+   if(!close)angle+=sm((pos[1]-202)/145)*(.18*sin(j/n*10+phase*.6+part)-.00029*pos[0]);
+   return [pos,mul(add(mul(across,cos(angle)),mul(normal,sin(angle))),rx),
+           mul(add(mul(normal,cos(angle)),mul(across,-sin(angle))),rz)]
+  });
+  grid(g,fine?12:part===0?24:18,n,(u,v)=>{
+   let [p,h,w]=frames[Math.round(v*n)];
+   return add(p,add(mul(h,sin(u*tau)),mul(w,cos(u*tau))))
+  },(u,v)=>{
+   let b=sin(u*tau),flow=b+.074*sin(8*v+phase);
+   let shade=.095+tone+.295*pow(abs(b),3)+.138*sm((v-.43)/.53);
+   shade+=.063*sin(phase+v*12+part)*sin(PI*v)+.042*part;
+   if(!close)shade+=.097*(1-sm((v-.06)/.23))+.053*bell((b-side*.8)/.26);
+   shade+=.078*bell((flow-.69)/.105)-.068*bell((flow+.39)/.22);
+   shade+=.057*bell((flow+.035)/.095)*sin(v*PI);
+   return tint(0xfefcff,0xc3b2e0,shade)
+  },6,fine?.135:.29,true)
+ }
+}
 const mirror=(a,s)=>a.map(([x,...r])=>[s*x,...r]);
 const cap=(u,v)=>{
  let a=tau*u,front=PI-abs(a-PI);
@@ -450,7 +571,7 @@ grid(head,192,64,cap,(u,v,p)=>{
  let a=u*tau,b=Math.acos(cl((159-p[1])/103,-1,1));
  let ridge=cos(14*a+1.35*sin(b*2.45)*sin(a));
  return tint(0xfffdff,0xc2b0e1,mix(.16*(1-cos(a*13))*v+.19*sm((v-.7)/.3),.07+.29*pow(.5-.5*ridge,3)*sm(b/.65)+.23*sm((b-1.24)/.66),sm((-p[2]-5)/58)))
-},2,.68,true);
+},6,.29,true);
 for(let j=-5;j<=5;j++){
  let a=j/5,w=34-abs(j)*1.5;
  let path=seq(10,(t,i)=>{
@@ -463,9 +584,9 @@ for(let j=-5;j<=5;j++){
  path[3]=[a*96,235,-88+36*a*a,31,26];
  for(let k=4;k<path.length;k++){
   let f=sm((path[k][1]-220)/180);
-  path[k][2]=mix(path[k][2],-82-(path[k][1]-220)*.246+abs(a)*62*sin((k-2)*.315)+14*cos(k*1.38+j*.85),.93*f+.07)
+  path[k][2]=mix(path[k][2],-82-(path[k][1]-220)*.246+abs(a)*62*sin((k-2)*.315)+24*cos(k*1.38+j*.85)+9*sin(k*1.7+j*1.4),.93*f+.07)
  }
- flex=1;lock(waist,path,0xf3edff,2)
+ flex=1;silkWave(waist,path,.315,-1,3,15+j)
 }
 // The two back cascades descend from the tied braid.
 for(let s of sides){
@@ -478,16 +599,16 @@ for(let s of sides){
    let phase=h*.016+i*.92+s*.36;
    let wave=sin(phase)+.24*sin(phase*1.83+.8*i);
    let x=9+19*i+(18+63*i)*sm((h+24)/251)+k*(22+25*t)*wave+10*t*s;
-   let z=-76-46*sm((y-164)/70)-.30*max(0,h-35)+i*7+10*k*cos(phase-.51);
+   let z=-76-46*sm((y-164)/70)-.30*max(0,h-35)+i*7+15*k*cos(phase-.51);
    let w=(24+4*i+5*sin(phase+.9))*sm((y-162)/67)*(1-sm((t-.62)/.38));
    return [x*s,y,z,.18+w,.14+w*.62]
   });
-  lock(waist,p,i===0?0xfffcff:0xf9f5ff,1)
+  silkWave(waist,p,.032+.025*i,-1,3,31+s*(i+1))
  }
  // Small secondary curls split from within the large waves.
  for(let i=0;i<2;i++){
   let x=98*i;
-  lock(waist,mirror([[17+x*.57,195,-85,1],[33+x*.62,252,-106,9],[48+x,340,-138,13],[85+x,419,-177,12],[62+x,493,-202,9],[36+x,565,-215,7],[66+x,645,-249,4],[85+x,695,-251,.1]],s),silk)
+  silkWave(waist,mirror([[17+x*.57,195,-85,1],[33+x*.62,252,-106,9],[48+x,340,-138,13],[85+x,419,-177,12],[62+x,493,-202,9],[36+x,565,-215,7],[66+x,645,-249,4],[85+x,695,-251,.1]],s),.07,-1,2,40+s*(i+1))
  }
  let pieces=[
  [[50,125,-33,26],[87,245,-27,45],[160,350,-43,42],[182,466,-38,38],[251,552,-26,36],[265,685,-53,31],[325,829,-104,24],[340,958,-136,10],[292,1012,-185,.2]],
@@ -509,22 +630,35 @@ for(let s of sides){
    let [x,y,z,w]=p[0];
    p.splice(0,1,[min(x,55),min(146,y),z,1],[min(73,x+4),max(164,y+9),z,w*.65])
   }
-  lock(waist,mirror(p.map(([x,y,z,w],j)=>[x,y+(s+1)*5*sin(j+2*i),z,w]),s),i<2?0xe8defa:0xfefaff,i>7?0:1)
+  let count=i<3||i===4||i===7?3:i===6||i===8?1:2;
+  // Stagger the locks behind the ear, then let the tips turn away from the arm.
+  const depth=[-10,-33,-3,-9,-2,-27,-13,-24,0,0,0,0,-32][i];
+  const layered=p.map(([x,y,z,w],j)=>{
+   let ease=sm((y-191)/137),a=(y-183)*.019+i*1.92+.24*s;
+   let wave=(w>18?16:9)*sin(a)+6*sin(.52*a+1.3*i);
+   let loose=i===2||i===4?.28:1;
+   let dz=depth===0?0:ease*(depth+loose*wave)*(1-.54*sm((y-610)/365));
+   return [x,y+(s+1)*5*sin(j+2*i),z+dz,w]
+  });
+  silkWave(waist,mirror(layered,s),i<2?.225:.055,1,count,64+s*(i+1))
  });
  flex=0;
  // The rear sections are integrated into the dome.
  for(let j=0;j<3;j++){
   let a=.62+j*.46;
-  lock(head,seq(6,(v,i)=>{
+  silkWave(head,seq(6,(v,i)=>{
    let b=v*(1.42+.66*(1-cos(a))*.5);
    return [s*84*sin(a)*sin(b),158-94*cos(b),-4+88*cos(a)*sin(b),[4,12,17,20,20,16,.2][i],[4,9,12,12,11,8,.2][i]]
-  }),silk,0)
+  }),.048,1,1,80+j*s)
  }
- lock(head,mirror([[4,71,39,2],[37,84,54,15],[61,116,50,18],[68,159,47,16],[65,205,49,13],[54,263,58,10],[61,306,67,6],[88,326,65,.15]],s),silk);
- lock(head,mirror([[45,96,43,6],[74,142,38,8],[71,206,40,8],[49,251,61,6],[44,290,67,3],[52,306,73,.2]],s),silk);
+ silkWave(head,mirror([[4,71,39,2],[37,84,54,15],[61,116,50,18],[68,159,47,16],[65,205,45+s,13],[54,263,48+s*2,10],[61,306,61+s*3,6],[88,326,51+s*3,.15]],s),.026,1,3,92+s);
+ silkWave(head,mirror([[45,96,43,6],[74,142,38,8],[71,206,37,8],[49,251,45-s*3,6],[44,290,59-s*2,3],[52,306,69-s*2,.2]],s),.135,1,2,97+s);
+ // A loose strand turns away just below each ear and rejoins at the shoulder.
+ silkWave(head,mirror([[63,151,43,1],[67,182,55,2.9],[60,218,60,3.2],
+  [52+s*2,248,58,2.5],[50+s*2,272,60,1.9],[56,295+s*3,67,1.46],[74+s*3,313,62,.36]],s),.05,1,1,94+s);
  // Short inward curls frame the cheeks, clear of the outer lashes.
- lock(head,mirror([[45,109,52,3],[56,139,60,9,6],[62,174,55,8,5],[58,202,52,6,4],[49,216,55,3,2],[37,222+s,58,.12]],s),silk);
- lock(head,mirror([[60,144,48,2],[66,179,51,6],[61,205,50,4],[55,222,47,2],[46,230,46,.1]],s),pearl);
+ silkWave(head,mirror([[45,109,52,3],[56,139,60,9,6],[62,174,55,8,5],[58,202,52,6,4],[49,216,55,3,2],[37,222+s,58,.12]],s),.022,1,2,103+s);
+ silkWave(head,mirror([[60,144,48,2],[66,179,51,6],[61,205,50,4],[55,222,47,2],[46,230,46,.1]],s),.105,1,1,108+s);
  // Alternate the three plaits over and under each other.
  for(let j=0;j<3;j++)lock(head,seq(40,t=>{
   let a=.24+1.33*t,k=2.45*t*tau+j*tau/3;
@@ -644,27 +778,130 @@ tassel(head,88,212,61,59,5.6);
 tassel(head,94,218,55,37,4);
 
 // Neck, bare shoulders and fitted qipao bodice
-lathe(waist,[[209,19,18,0,7],[240,21,24,0,2],[269,23,24,0,0],[281,42,33,0,0],[296,88,42,0,0],[313,106,42,0,0],[332,90,44,0,0],[358,73,46,0,0],[382,59,47,0,0],[417,62,40,0,-2],[475,59,35,0,-4],[534,78,49,0,-4],[596,104,77,0,0],[643,82,62,0,0],[675,24,23,0,0]],(u,v,p)=>tint(skin,rose,.56*bell((p[1]-245)/28)),1,1.35,60);
-const bodice=[[258,25,28,1],[279,28,29,1],[295,38,44,4],[319,53,56,6],[344,74,72,11],[371,85,81,15],[395,81,78,13],[413,73,65,9],[428,61,55,5],[452,51,49,2],[479,47,48,1],[508,50,54,2],[534,67,65,1],[565,100,80,2],[600,108,85,3],[656,109,84,0]];
+// Keep the head and shoulder pivots fixed. Shape the trapezius with
+// extra cross-sections so it slopes into the top of each deltoid.
+const torsoRows=[[209,19,18,0,7],[232,19.7,23.6,0,3.7],[249,18.8,22.1,0,2.6],
+ [262,18.6,20,0,.3],[271,19.4,20.8,0,0],[277,21.4,22,0,0],
+ [281,26,23.4,0,0],[284,34,25.4,0,-.2],[287,46,27.8,0,-.5],
+ [290,62,30.5,0,-.8],[295,74,33,0,-.9],[305,80,36.5,0,-.5],
+ [315,80,38.4,0,0],[330,75,40,0,0],[340,69,42,0,0],[350,65,43,0,0],
+ [366,64,44,0,-.5],[382,59,45,0,0],[417,62,39,0,-2],[475,59,35,0,-4],
+ [534,78,49,0,-4],[596,104,77,0,0],[643,82,62,0,0],[675,24,23,0,0]];
+function clavicle(x,y){
+ let w=abs(x),h=304.7-.147*w+1.6*bell((w-52)/15);
+ return bell((y-h)/4.5)*sm((w-18)/16)*(1-sm((w-57)/20))
+}
+function upperSkin(){
+ // Two openings in the torso meet the deltoids along the very same vertices.
+ const prior=batches.get(waist),start=prior?prior.p.length/3:0;
+ const first=prior?prior.ix.length:0,edge=prior?prior.ed.length:0;
+ const steps=24,top=81,end=48,rows=top+steps+end;
+ function section(v){
+  if(v<=0||v>=1){
+   let t=v<=0?9*(1+v):15+(torsoRows.length-16)*(v-1);
+   let [y,r,d,,z]=curve(torsoRows,t/(torsoRows.length-1));
+   return [y,r,d,z,0]
+  }
+  let y=320-30*cos(PI*v),i=9;
+  while(torsoRows[i+1][0]<y)i++;
+  let t=(i+(y-torsoRows[i][0])/(torsoRows[i+1][0]-torsoRows[i][0]))/(torsoRows.length-1);
+  let [,r,d,,z]=curve(torsoRows,t);
+  return [y,r,d,z,Math.asin(27.3*sin(PI*v)/d)]
+ }
+ function surface(u,v,back){
+  let [y,r,d,z,gap]=section(v),a=(back?PI:0)+(2*u-1)*(PI/2-gap);
+  let x=r*sin(a),depth=gap===0&&(u===0||u===1)?z:z+d*cos(a);
+  let throat=4.25*sm((y-237)/12)*(1-sm((y-247)/14))*bell(x/14);
+  return [x,y,depth+(throat+1.23*clavicle(x,y))*sm(depth/20)]
+ }
+ function pigment(u,v,[x,y,z]){
+  let back=sm((18-z)/30),warm=.47*bell((y-246)/23)+.08*bell((y-263)/16)*back;
+  let front=sm(z/19),ridge=clavicle(x,y)*front;
+  return tint(tint(skin,rose,warm+.115*clavicle(x,y-4.7)*front),0xfffbf8,ridge*.56)
+ }
+ flex=12;
+ for(let back of [false,true])grid(waist,48,rows,(u,t)=>{
+  let j=Math.round(t*rows)-top;
+  return surface(u,j<0?j/top:j>steps?1+(j-steps)/end:j/steps,back)
+ },pigment,1,1.18);
+ for(let s of sides){
+  flex=s<0?10:11;
+  const guides=seq(steps*2,u=>{
+   let a=tau*u,k=s*sin(a),b=cos(a),rear=b<0;
+   let v=Math.acos(cl(k,-1,1))/PI;
+   let [x,y,z]=surface((s>0)!==rear?1:0,v,rear);
+   return [[x,y,z,0],[s*(76+11.5*k),321-28*k,.4+28.4*b,.085],
+    [s*(84+19*k),326-26*k,.68+30.2*b,.32],
+    [s*(86.5+26.8*k),332-20*k,.84+29.8*b,.55],
+    [s*(87+29.2*k),343-14*k,1+28.7*b,.8],
+    [s*(87+27.7*k),357-7*k,1+27.4*b,.97],
+    ...[[53,25,25],[91,23.5,23],[137,20,21],[161,19,20],[174,15,16],[182,.1,.1]]
+     .map(([h,r,d])=>[s*(87+r*k),321+h,1+d*b,1])]
+  });
+  grid(waist,steps*2,55,(u,v)=>{
+   let p=curve(guides[Math.round(u*steps*2)],v);p[3]=cl(p[3]);return p
+  },pigment,1,1.18,true)
+ }
+ flex=0;
+ // Weld just the patch boundaries so vertex normals cross the shoulder seam.
+ let b=batches.get(waist),ids=new Map(),remap=[];
+ for(let i=start;i<b.p.length/3;i++){
+  let key=b.p.slice(3*i,3*i+3).map(v=>Math.round(v*10000)).join(',');
+  if(!ids.has(key))ids.set(key,i);
+  remap[i-start]=ids.get(key)
+ }
+ for(let [array,offset] of [[b.ix,first],[b.ed,edge]])
+  for(let j=offset;j<array.length;j++)array[j]=remap[array[j]-start]
+}
+upperSkin();
+const bodice=[[258,25,28,1],[279,28,29,1],[295,38,42,1.5],[319,53,50.5,4.5],[344,74,60.5,11.5],[371,85,68.5,17.5],[395,81,67.5,16.5],[413,73,62.5,12.5],[428,61,58,8.5],[452,51,52.5,5],[479,47,50,3.5],[508,60,53.5,2],[534,84,67,0],[585,111,86,0],[600,108,85,3],[656,109,84,0]];
+// Blend the standing collar into the original bodice by the third ring.
+const collarRows=[[267.4,23.15,24,.35],[281,25.6,29,.75],...bodice.slice(2)];
+// A common fall line and bias run through the fitted waist and the skirt.
+function waistFold(a,y){
+ let f=sm((y-474)/93),phase=13*a+.52*sin(4*a+.014*y)+.009*(y-534);
+ return f*(1.55*sin(phase)+.46*sin(phase*2+.32+sin(3*a)))*(1-sm((y-585)/108))
+}
+function waistTint(y,x){
+ let arch=y+.48*abs(x),pinch=bell((y-515)/47);
+ let bias=.5+.5*cos(.202*arch+.5*sin(arch*.103));
+ let under=.22*bell((y-416+.006*x*x)/19);
+ return tint(silk,inner,.042*sm((y-458)/72)+under+.15*pinch*bias*bias)
+}
 function bod(a,v){
- let [y,r,d,z]=curve(bodice,v);
+ let t=v*(bodice.length-1),row=curve(bodice,v);
+ if(t<2)row=lerp(curve(collarRows,v),row,sm(t-1));
+ let [y,r,d,z]=row;
  let b=cos(a),k=sin(a),g=bell((y-380)/41)*max(0,b);
- return [r*k,y+(14*bell(k/.21)*max(0,b)-3*k*k)*bell(v/.07),z+d*b+g*(13*bell((abs(k)-.48)/.37)-1.5*bell(k/.16))+sin(y*.185+abs(k)*3)*1.45*bell((y-525)/66)]
+ let cut=(14*bell(k/.21)*max(0,b)-3*k*k)*bell(v/.07);
+ if(t<2){
+  let edge=12.25*bell(k/.246)*max(0,b)-1.65*k*k-.7*(1-b);
+  cut=mix(edge*bell(t/.98),cut,sm(t-1))
+ }
+ let fold=waistFold(a,y);
+ return [(r+fold)*k,y+cut,z+(d+fold)*b+g*(9*bell((abs(k)-.48)/.42)-1.35*bell(k/.16))+sin(y*.185+abs(k)*3)*1.45*bell((y-525)/66)*(1-sm((y-470)/61))]
 }
 function bodPt(a,y,lift=1){
  let i=0;while(i<bodice.length-2&&bodice[i+1][0]<y)i++;
  let p=bod(a,(i+cl((y-bodice[i][0])/(bodice[i+1][0]-bodice[i][0])))/(bodice.length-1));
  return add(p,[lift*sin(a),0,lift*cos(a)])
 }
-grid(waist,96,110,(u,v)=>bod(u*tau,v),(u,v,p)=>{
+grid(waist,96,88,(u,v)=>bod(u*tau,v*.8),(u,v,p)=>{
  let y=p[1];
- return tint(silk,inner,.48*bell((y-258)/33)+.28*bell((y-420)/14)+.13*bell((y-554)/44)*(1+sin(y*.25+abs(p[0])*.092)))
-},0,1.3,true);
-stroke(waist,t=>bodPt(t*tau,258),80,1.5,ink);
-stroke(waist,t=>bodPt(t*tau,282),80,1,metal);
+ let collar=tint(silk,inner,mix(.39*bell((y-267)/29),.48*bell((y-258)/33),sm((y-282)/13)));
+ return lerp(collar,waistTint(y,p[0]),sm((y-295)/38))
+},7,1.3,true);
+// Slim folded piping at the neckline. Its lower seam dips to the pendant.
+stroke(waist,t=>bodPt(t*tau,258,.2),128,.91,0x786789);
+stroke(waist,t=>bodPt(t*tau,261,.33),128,.48,0xfffaff,3);
+stroke(waist,t=>bodPt(t*tau,278.5+6.6*bell(sin(t*tau)/.54)*max(0,cos(t*tau)),.55),112,.65,0x9889ac);
 for(let s of sides){
  let spt=(a,y,d=2)=>bodPt(a*s,y,d);
- for(let a of [.32,.72,1.12])jewel(waist,...spt(a,274+4*cos(6*a)),1.93,1.41,false);
+ for(let a of [.35,.71,1.1]){
+  const setting=group(waist,...spt(a,276-6*a,.84));
+  setting.rotation.y=s*a;
+  jewel(setting,0,0,0,1.75,1.36,false)
+ }
  let a=seq(26,t=>spt(t*.94,287+54*t,2));
  chain(waist,a,5,1.24);
  stroke(waist,t=>spt(.83+.12*sin(6*t),323+t*213),80,1.18,0xb4a6c4);
@@ -726,48 +963,87 @@ sides.forEach(leg);
 const cloth=group(root);
 flex=2;
 function dims(v){
- return curve([[529,82,66,0],[585,110,86,0],[662,122,108,-3],[763,138,140,-12],[882,164,184,-29],[1012,188,218,-56],[1148,217,260,-79],[1263,271,303,-94],[1371,349,374,-112],[1444,428,458,-123],[1490,471,525,-148]],v)
+ return curve([bodice[11],bodice[12],bodice[13],[662,126,110,-3],[763,138,140,-12],[882,164,184,-29],[1012,188,218,-56],[1148,217,260,-79],[1263,271,303,-94],[1371,349,374,-112],[1444,428,458,-123],[1490,471,525,-148]],(1+10*v)/11)
+}
+// The two panels share the 96-sided waist ring with the bodice, including
+// the interpolated positions between adjacent vertices.
+const belt=seq(96,u=>bod(u*tau,.8));
+function waistEdge(a){
+ let p=(1+a/tau)%1*96,i=floor(p);
+ return lerp(belt[i],belt[i+1],p-i)
+}
+// Keep the soft shadows in the troughs as the panels widen.
+function spreadAngle(v){
+ return PI/4+.34*sin(v*PI)*sm(v/.13)-.10*sm((v-.72)*3.5)
+}
+function foldPhase(u,v,front){
+ if(front)return u*16.1+.54*sin(u*8+v*4)+.75*sin(5*v)-.31;
+ let edge=spreadAngle(v),a=mix(edge,tau-edge,u);
+ return 17*a+1.13*sin(5*a+v*2.3)+v*1.7
 }
 function drape(u,v,front=false,offset=0){
  let [y,w,h,z]=dims(v),l=sm(v*2.7),e=sm((v-.72)*3.5);
- let aperture=.79+.34*sin(v*PI)-.10*e;
- let a=front?mix(curve([[-.78],[-.67],[-.48],[-.27],[-.146],[-.04],[.075],[.16],[.20],[.24],[.29]],v)[0],aperture+.17,u):mix(aperture,tau-aperture,u);
- let angle=front?u*17.4-.22+.7*sin(5*v):22*a+v*1.7;
- let fold=(sin(angle)+.35*sin(angle*1.9+.83))*(2+8*l+9*e);
- let r=fold+offset+(front?8:0);
- let x=(w+r)*sin(a),depth=(h+r)*cos(a)+z;
+ let drop=sm(v/.23),ease=sm(v/.13);
+ let aperture=spreadAngle(v);
+ let slit=curve([[-PI/4],[-.67],[-.48],[-.27],[-.146],[-.04],[.075],[.16],[.20],[.24],[.29]],v)[0];
+ let a=front?mix(mix(-aperture,slit,ease),aperture+.17*ease,u):mix(aperture,tau-aperture,u);
+ let angle=foldPhase(u,v,front);
+ let fold=(sin(angle)+(.29-.19*e)*sin(angle*2+.83+sin(a*3)))*(7.2*drop+3.6*l+(front?9:5)*e);
+ let r=waistFold(a,y)+fold+offset+(front?8*ease:0);
+ // Gather the fabric beneath the existing chain on the right hip.
+ if(!front)r-=sm(v/.036)*bell((y-555)/17)*(1.45*bell((a-1.49)/.2)+4.4*bell((a-2.02)/.24));
+ // Leave room around both thighs beneath the gathered side panels.
+ let hips=sm(v/.15)*bell((v-.18)/.116);
+ let x=(w+r+14*hips)*sin(a),depth=(h+r+5*hips)*cos(a)+z;
+ if(v===0&&offset===0)return waistEdge(a);
  if(front){
-  depth+=24*bell((v-.31)/.21)*bell(u/.4)+6*sin(v*45+abs(u-.68)*6)*bell((v-.13)/.12);
-  x+=6*bell((v-.34)/.18)*(1-u)**2;
+  depth+=ease*(24*bell((v-.31)/.21)*bell(u/.4)+3.7*sin(v*36+abs(u-.68)*6)*bell((v-.15)/.13));
+  x+=6*bell((v-.34)/.18)*(1-u)**2*ease;
+  // The cloth turns under the hanging chains rather than through the tassels.
+  depth-=ease*bell((v-.244)/.142)*(32*bell((x-54)/39)+12*bell((x-102)/31));
   // Radially flared apron, with a long, rounded cascade along its slit.
   let flare=sm((v-.49)*1.98);
-  x=mix(x,112+298*u+fold*.63,flare*flare);
-  depth+=flare*(24+17*cos(u*PI)+8*sin(17*u));
-  y-=l*(1-u)**2*(114*flare+18);
+  let curl=sin(19*u-1.4+v*2.2)+.33*sin(29*u+.6);
+  x-=16*bell((v-.565)/.19)*(1-u)**2*ease;
+  x=mix(x,106+315*u+fold*.23,flare*flare);
+  depth+=flare*(25+16*cos(u*PI)+17*curl);
+  y-=l*(1-u)**2*(87*flare+19)+e*(6*curl+7);
  }
- y-=e*(12+10*cos(angle));
+ // Bias the fold crests forward as the heavy train settles on the floor.
+ let hem=sm((v-.846)/.154);
+ let roll=front?angle+.46*sin(9*u):angle-.22*cos(3*a);
+ let sweep=hem*(9*sin(roll)+2.7*cos(2*roll));
+ x+=sweep*sin(a)*(front?.21:.28);
+ depth+=sweep*cos(a);
+ y-=e*(15+14*cos(roll)+1.7*sin(2*roll+.42));
  return [x,y,depth]
 }
 let backD=(u,v,o=0)=>drape(u,v,false,o),frontD=(u,v,o=0)=>drape(u,v,true,o);
-grid(cloth,220,100,backD,(u,v,p)=>tint(silk,inner,.32+.51*max(0,-cos((u-.5)*4))+.15*cos(u*32*PI)),0);
-grid(cloth,68,94,frontD,(u,v,p)=>tint(silk,inner,.23*sm((.19-v)*5)+.078*(1+cos(17*u-v*2))+.095*(1+sin(43*v+5*abs(.71-u)))*bell((v-.12)/.158)),0);
+function skirtColor(u,v,p,front){
+ let phase=foldPhase(u,v,front),valley=.5-.5*sin(phase);
+ let occlusion=front?.033+.125*sm((u-.83)/.17):.119+.078*bell((u-.5)/.32);
+ let tone=occlusion+.18*valley*valley+.12*sm((v-.76)/.24);
+ return lerp(waistTint(p[1],p[0]),tint(silk,inner,tone),sm(v/.25))
+}
+grid(cloth,288,112,backD,(u,v,p)=>skirtColor(u,v,p,false),7);
+grid(cloth,96,112,frontD,(u,v,p)=>skirtColor(u,v,p,true),7);
 for(let fn of [frontD,backD]){
- stroke(cloth,t=>fn(t,1),200,1.5,0x837294);
- stroke(cloth,t=>fn(t,.976,1.4),200,1.25,0xccbfdd);
- for(let u of [0,1])stroke(cloth,t=>fn(u,t),100,1.25,0x92839d)
+ stroke(cloth,t=>fn(t,1),260,.92,0x9c8ead);
+ stroke(cloth,t=>fn(t,.976,1.4),260,.77,0xd3c7e3);
+ for(let u of [0,1])stroke(cloth,t=>fn(u,t),140,.75,0xa79ab8)
 }
 // Left godet: a rippled insert behind the slit, independent of the train.
 function inset(u,v,o=0){
  let a=backD(1,v),s=sm((v-.51)/.49),f=sin(PI*u),phase=u*14+v*3.2;
- let x=mix(a[0]-24*s,-90-56*sm(v*3.9)-30*s,u);
- let y=a[1]+s*(6*cos(phase)-6)-11*sin(v*PI)*f;
- let z=mix(a[2],73+47*sm(v*1.8)+171*s,u)+f*(8+30*s)+sin(phase)*(3+13*s)+o;
- return [x,y,z]
+ let x=mix(a[0],-90-56*sm(v*3.9)+19*bell((v-.49)/.17)-24*s,u);
+ let y=a[1]+s*(11*cos(phase)-10)*sm(3*u)-11*sin(v*PI)*f;
+ let z=mix(a[2],73+47*sm(v*1.8)+171*s,u)+f*(8+30*s)+sin(phase)*(3+15*s)*sm(3*u)+o;
+ return lerp(a,[x,y,z],sm(v/.155))
 }
-grid(cloth,48,92,inset,(u,v)=>tint(silk,inner,.12+.1*(1+cos(14*u+3*v))+.34*(1-sm(v*1.7))),0);
-stroke(cloth,t=>inset(1,t),90,1.18,0x877698);
-stroke(cloth,t=>inset(t,1),60,1.4,0x89759c);
-flounce(cloth,t=>inset(1,.055+.945*t,1.4),40,4.9,.35,1);
+grid(cloth,48,92,inset,(u,v)=>tint(silk,inner,.079+.086*(1-sin(14*u+3.2*v))+.23*(1-sm(v*1.7))),7);
+stroke(cloth,t=>inset(1,t),126,.77,0xa193b1);
+stroke(cloth,t=>inset(t,1),70,.88,0x9e8db2);
+flounce(cloth,t=>inset(1,.055+.945*t,0),40,4.9,.35,1);
 // Scroll and leaf embroidery sewn to the pleats
 function embroidery(fn,u0,u1,N){
  function at(t,b=0,d=2.9){return fn(mix(u0,u1,t),.815-b*(fn===backD?.83:.68),d)}
@@ -809,22 +1085,36 @@ function lace(fn,start,end,count,baseY){
 lace(frontD,.045,.95,3,t=>1336-95*(1-t)**2);
 lace(inset,.05,.94,2,t=>1358-14*t);
 function flounce(g,edge,width,cycles,phase,dir,finish=1){
- function fl(u,v){
-  let [x,y,z]=edge(v),ang=tau*cycles*v+phase;
-  let w=width*(.19+.81*sm(v*5))*(.9+.17*cos(8*v))*u;
-  let r=w*(.72+.41*cos(ang)),b=w*(.40+.67*sin(ang));
-  return [x+dir*r, y+min(1497-y,w*(.52+.35*cos(ang-.7))*(1-sm((v-.86)/.14))),z+b+3]
+ // The attached edge follows the panel. The free edge rolls and hangs
+ // farther down, with wider loops lower in each cascade.
+ function roll(u,v){
+  let beat=cycles*(v+.061*sin(PI*v))+.061*sin(10*v+phase)+.021*sin(20*v+dir);
+  return tau*beat+phase+.16*dir-(1-u)*(.83+.29*sin(6*v+phase))
  }
- grid(g,20,144,fl,(u,v,p)=>tint(silk,inner,.08+.46*pow(.5+.5*sin(tau*cycles*v+phase-2.6),2)+.09*(1-u)),0);
- stroke(g,t=>fl(1,t),150,1.29,0x91839f);
- stroke(g,t=>fl(t,1),22,1.28,0x827096);
- if(finish)stroke(g,t=>fl(.958,t),148,1,0xe6dced)
+ function fl(u,v){
+  let [x,y,z]=edge(v),a=roll(u,v),arc=sin(PI*u),fall=1-sm((v-.78)/.22);
+  let w=width*(.065+.935*sm(v*5.45))*(.938+.092*cos(11*v+phase+.24*dir)+.079*sin(18*v+dir));
+  if(width>60)w*=1-.977*sm((v-.716)/.28);
+  else if(dir>0)w*=1-.89*sm((v-.76)/.24);
+  let scallop=sin(3*a+.8*u+1.52*sin(v*10))*u*u;
+  let span=u*(.58+.45*cos(a))+.108*arc+.024*scallop;
+  let lift=u*(.54+.6*sin(a-.13))+.18*arc*cos(a+.52)+.078*scallop;
+  let sag=u*(.82+.392*cos(a-.51+.27*cos(v*14+phase)))+.066*arc+.035*scallop;
+  return [x+dir*w*span,y+w*sag*fall,z+w*lift+1.9*u]
+ }
+ grid(g,22,164,fl,(u,v)=>{
+  let a=roll(u,v),turn=.5-.5*sin(a-.28);
+  return tint(silk,inner,.064+.41*turn*turn+.165*(1-u)**2+.068*sin(PI*u*3+a))
+ },7);
+ stroke(g,t=>fl(1,t),178,.76,0xa495b6);
+ stroke(g,t=>fl(t,1),26,.69,0xa79aba);
+ if(finish)stroke(g,t=>fl(.958,t),176,.54,0xe7dff3)
 }
 for(let s of sides){
- flounce(cloth,t=>backD(s>0?.052:.948,.014+.965*t,4),108,5.1,.3,s);
- flounce(cloth,t=>backD(s>0?0:1,.01+.965*t,7),89,5.5,2.3,s)
+ flounce(cloth,t=>backD(s>0?.057:.943,.014+.79*t),106,3.74,.7,s);
+ flounce(cloth,t=>backD(s>0?0:1,.01+.795*t),73,4.12,2.44,s)
 }
-flounce(cloth,t=>frontD(0,.04+.96*t,2),36,5,1,-1);
+flounce(cloth,t=>frontD(0,.04+.96*t,0),46,4.12,.8,-1);
 flex=0;
 // Dipped waist chain, knot and pendants
 chain(root,[[-84,536,46],[-51,551,85],[4,577,102],[47,596,100],[80,597,87],[106,575,48],[99,556,-16],[46,553,-75],[0,550,-81],[-55,540,-62],[-84,536,-19],[-84,536,34]],29,1.85);
@@ -846,26 +1136,37 @@ for(let s of sides){
 
  const digits=[];
  arms.push({s,upper,lower,hand,digits});
- lathe(upper,[[-30,.1,.1],[-27,13,12],[-19,23,22],[-7,29,28],[7,30,30],[26,28.4,28.5],[53,25,25],[91,23.5,23],[137,20,21],[161,19,20],[174,15,16],[182,.1,.1]],skin,1,1.3,30);
  lathe(lower,[[-19,.1,.1],[-14,13,14],[-5,19,20],[13,21,22],[42,23,24],[80,20,21],[128,15.8,17],[164,13,14],[179,12.9,13.3],[185,12.6,12.6],[191,10,10],[196,.1,.1]],skin,1,1.12,26);
  // Scalloped metal armbands and falling bell sleeves
  function bellSleeve(g,start,len,w,turn,trail){
-  let fn=(u,v)=>{
-   const a=u*tau,k=sm(v),band=g===upper;
-   const r=28+(w-28)*pow(v,1.92)+sin(6*a+turn+v*1.9)*(.62+10*v*v);
-   let y=start+v*len+sin(6*a+turn)*v*v*11+trail*k*(1-cos(a))*.5;
+  const band=g===upper;
+  function pleat(a,v){
+   let line=a+.126*sin(2*a+turn)+.042*sin(3*a-2*turn)+v*(.12+.06*cos(a+turn));
+   return .72*sin(5*line+turn)+.32*sin(3*a+v*1.4-turn)+.21*sin(8*line-1.1*v+turn)
+  }
+  function fn(u,v){
+   let a=u*tau,k=sm(v),fan=pow(v,1.77),f=pleat(a,v);
+   let radius=28+(w-28)*fan+mix(.62*sin(6*a+turn),f*(6.2+6.8*fan),sm(v*1.75));
+   // Give the tucked folds clearance over the elbow when the arm rises.
+   if(band)radius+=(1.25+3.85*max(-f,0))*sm(v/.4)*(1-.52*sm((v-.71)/.29));
+   let back=.5-.5*cos(a),lip=sin(PI*v)*v;
+   let y=start+v*len+trail*k*back+fan*(8.7*pleat(a-.24,v)+3.4*sin(2*a+turn));
    if(band)y-=8*cos(5*a)*(1-k);
-   return [r*sin(a),y,r*cos(a)-v*v*trail*.13]
-  };
-  grid(g,72,40,(u,t)=>{
-   if(g===upper)return fn(u,t);
+   let twist=a+.046*k*sin(3*a+turn)+.048*lip*f;
+   return [radius*sin(twist),y,radius*cos(twist)-fan*trail*.13-4.2*lip*back]
+  }
+  grid(g,96,45,(u,t)=>{
+   if(band)return fn(u,t);
    if(t>=.2)return fn(u,(t-.2)/.8);
    let [x,,z]=fn(u,0),a=t*PI*2.5;
    return [x*sin(a),-24*cos(a),z*sin(a)]
-  },(u,v)=>tint(silk,inner,.12+.17*cos(u*tau*6+turn+v*1.9)+(g===lower?.26*(1-sm(v/.33)):0)),0,0,true);
-  stroke(g,t=>fn(t,1),90,1.37,0x94849f);
-  stroke(g,t=>fn(t,.917),90,1.22,0xbdaece);
-  for(let j=0;j<13;j++)stroke(g,t=>fn((j+t)/13,.9-.045*sin(PI*t)),14,1.22,0xc4b6d4)
+  },(u,t)=>{
+   let v=band?t:max(0,(t-.2)/.8);
+   return tint(silk,inner,.13-.141*pleat(u*tau,v)+.18*(1-sm(v/.43)))
+  },7,0,true);
+  stroke(g,t=>fn(t,1),120,.76,0x9e8fb1);
+  stroke(g,t=>fn(t,.917),120,.68,0xc8bbd9);
+  for(let j=0;j<13;j++)stroke(g,t=>fn((j+t)/13,.9-.045*sin(PI*t)),14,.73,0xccbedb)
  }
  // A fitted lining and rounded elbow tuck inside both flounces.
  lathe(upper,[[64,26,26],[80,27,27],[122,25,25],[155,24,24],[169,22,22],[180,14,14],[185,.15,.15]],inner,0,0,40);
@@ -1169,6 +1470,7 @@ function animate(now){
  waist.hinge.rotation.z=.006*sin(1.07*t)+.038*wave-.038*create;
  waist.hinge.rotation.x=.012*cos(t*1.82)-.051*shock;
  head.hinge.rotation.set(.018*sin(1.82*t-.8)+.01-.089*shock,.036*sin(.96*t)-create*.255-.07*wave,.018*sin(1.12*t)+.079*wave+.043*create-.055*shock);
+ waist.hinge.updateMatrix();waistTurn.value.setFromMatrix4(waist.hinge.matrix);
  head.hinge.updateMatrix();rootTurn.value.setFromMatrix4(head.hinge.matrix);
  tuft.hinge.rotation.z=.085*sin(t*2.3+.4)+.19*shock;
  for(let [g,a] of sway){
@@ -1179,6 +1481,8 @@ function animate(now){
   const w=s<0?wave:0,c=s<0?create:0;
   let z=s*(.231+.016*sin(1.82*t-.5)+.15*shock+.89*w+.70*c);
   upper.rotation.set(-.075-.27*w-.27*c-.17*shock,0,z,'ZXY');
+  upper.updateMatrix();
+  (s<0?armLeft:armRight).value.setFromMatrix4(upper.matrix);
   lower.rotation.set(-.234-.14*shock-.11*w-.44*c,0,s*(.282+.28*shock+w*(1.54+.084*sin(5.36*t))+c*1.1),'ZXY');
   let beat=t*5.36;
   // Take the short arc when switching directly between creation and wave.
