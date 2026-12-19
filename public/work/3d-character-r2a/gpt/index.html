@@ -32,6 +32,23 @@ aside button{width:36px;height:35px;padding:0}
 #err{position:fixed;top:43%;width:100%;text-align:center;pointer-events:none}
 @media(max-width:1150px){#hint{display:none}}
 @media(max-width:690px),(max-height:540px){header{top:13px;left:14px;gap:7px}#crest{width:30px}h1{font-size:21px}header small{font-size:9px}aside{top:13px;right:12px}aside button{width:29px;height:29px}nav{bottom:max(10px,env(safe-area-inset-bottom));border-radius:22px;gap:0}nav button{font-size:11px;flex-direction:column;gap:3px;height:46px;padding:0;width:min(14.9vw,63px);border-radius:17px}i{margin:0 3px}nav button svg{width:17px;height:17px}}
+/* Keep the four face controls together on small screens. */
+@media(min-width:1151px) and (max-width:1500px){
+ nav button{padding-inline:clamp(2px,calc((100vw - 1160px)/20),15px);font-size:13px;gap:3px}
+}
+@media(min-width:691px) and (max-width:1100px){
+ nav button{padding:0 min(1vw,10px);gap:4px;font-size:13px}
+ nav button svg{width:17px;height:17px}
+}
+@media(max-width:890px),(max-height:540px){
+ nav{gap:0}nav button{flex-direction:column;gap:3px;font-size:11px;height:46px;padding:0;width:min(11.7vw,68px)}
+ nav button svg{width:17px;height:17px}nav i{margin:0 3px}
+}
+@media(max-width:465px){
+ nav{width:min(96vw,398px);flex-wrap:wrap;justify-content:center}
+ nav i{width:92%;height:1px;margin:2px 0}
+ nav button{width:24%;height:41px;gap:2px;font-size:11px}
+}
 @media(max-width:370px){#crest{display:none}}
 </style>
 </head>
@@ -73,8 +90,15 @@ const armLeft={value:new T.Matrix3()},armRight={value:new T.Matrix3()};
 
 // All construction coordinates use x across, y down and z toward the viewer.
 const batches=new Map();
+// Sheet 02: rest, surprise (delta), wink and focused gaze.
+// winkBlink only supplies the closing arc during a wink.
+const features=group(head),mood={value:new T.Vector2()};
+const faceKeys=['winkShift','focusShift','winkBlink'];
+const faceTargets=faceKeys.map(()=>[]);
+let facePose=null;
 let flex=0, deform=null;
 function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
+ if(facePose)g=features;
  let b=batches.get(g);
  if(!b){b={p:[],c:[],a:[],d:[],ix:[],ed:[]};batches.set(g,b)}
  const off=b.p.length/3,w=nu+(wrap?0:1);
@@ -94,6 +118,12 @@ function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
    let chord=mix(faceZ(x,y),faceZ(x+d[0],y+d[1]),t);
    p[3]=max(0,faceZ(x+t*d[0],y+t*d[1])-chord)/(t*(1-t))
   }
+  if(facePose){
+   for(let j=0;j<faceTargets.length;j++){
+    let [x,y,z]=j===2&&flex===7?p:facePose(p,u,v,j);
+    faceTargets[j].push(x-p[0],p[1]-y,z-p[2])
+   }
+  }
   b.a.push(kind,attr,flex,p[3]||0);b.d.push(d[0],-d[1],d[2]);
   if(j<nv&&i<nu){
    let a=off+j*w+i,k=off+j*w+(i+1)%w,tri=rev?[a,k,a+w,k,k+w,a+w]:[a,a+w,k,k,a+w,k+w];
@@ -103,6 +133,10 @@ function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
 }
 const vertex=`
  attribute vec3 dye,delta,extendedNormal;
+ #ifdef FEATURES
+  attribute vec3 winkShift,focusShift,winkBlink;
+  uniform vec2 mood;
+ #endif
  attribute vec4 detail;
  varying vec3 N,C,P;
  varying vec4 D;
@@ -113,6 +147,19 @@ const vertex=`
   vec3 q=position;
   float t=motion.x, s=motion.y, blink=motion.z, wing=motion.w;
   float f=detail.z, y=-q.y;
+  #ifdef FEATURES
+   vec3 shift=winkShift*mood.x+focusShift*mood.y;
+   vec3 posed=position+delta*s+shift;
+   if(f==5.||f==6.){
+    float yClosed=f==5.?-(195.+3.2*cos((abs(q.x)-32.)*.14)):position.y-detail.w;
+    vec3 closed=vec3(q.x,yClosed,detail.y);
+    // Preserve the smiling arc when an automatic blink crosses a wink.
+    q=mix(posed,mix(closed,position+winkBlink,mood.x),blink);
+   }else{
+    q=posed;
+    q.z+=detail.w*s*(1.-s);
+   }
+  #else
   if(f==1.0){ // loose locks
    vec3 neck=vec3(0.,-238.,0.);
    q=mix(neck+rootTurn*(q-neck),q,smoothstep(220.,435.,y));
@@ -138,13 +185,7 @@ const vertex=`
    q.x+=sin(t*1.53-6.*v)*v*39.;
    q.y+=v*(24.*sin(t*1.74-6.*v)+bend.z*42.);
    q.z+=v*45.*cos(t*1.43-5.8*v);
-  }else if(f==5.0){
-   q+=delta*s;
-   q=mix(q,vec3(q.x,-(195.+3.2*cos((abs(q.x)-32.)*.14)),detail.y),blink);
-  }else if(f==6.0){
-   q=mix(q+delta*s,vec3(q.x,position.y-detail.w,detail.y),blink);
-  }else if(f==7.0){q+=delta*s;q.z+=detail.w*s*(1.-s);}
-  else if(f==8.0||f==9.0){
+  }else if(f==8.0||f==9.0){
    // Resolve gravity in sleeve space. The cuff stays on the limb.
    vec3 down=-vec3(modelMatrix[0].y,modelMatrix[1].y,modelMatrix[2].y);
    float drape=f==9.0?smoothstep(92.,218.,y):smoothstep(15.,148.,y);
@@ -157,6 +198,7 @@ const vertex=`
    q.y+=max(down.y,0.)*drape*29.;
    q.z+=drape*6.*sin(t*2.2+q.x*.03);
   }
+  #endif
   float wt=f==3.?wing:(f==4.?bend.y:0.);
   vec3 localN=mix(normal,extendedNormal,wt);
   if(f==1.) localN=mix(rootTurn*normal,normal,smoothstep(220.,435.,y));
@@ -177,12 +219,17 @@ const vertex=`
   #endif
   gl_Position=projectionMatrix*mv;
   N=n; C=dye; P=vec3(position.x,-position.y,position.z); D=detail;
-  if(f==5.)P.y=-(position.y+delta.y*s);
+  #ifdef FEATURES
+   if(f==5.)P.xy=vec2(posed.x,-posed.y);
+  #endif
  }`;
 const frag=`
  varying vec3 N,C,P;
  varying vec4 D;
  uniform vec4 motion;
+ #ifdef FEATURES
+  uniform vec2 mood;
+ #endif
  void main(){
  vec3 n=normalize(N)*(gl_FrontFacing?1.:-1.);
  float mode=D.x;
@@ -191,6 +238,8 @@ const frag=`
   c=mix(vec3(.135,.075,.22),C,.26);
   if(mode==1.) c=vec3(.58,.35,.44);
   if(mode==2.) c=mix(c,vec3(.62,.52,.74),.62);
+  if(mode==0.)c=mix(c,vec3(.57,.49,.69),D.z==3. ? .78 : .19);
+  if(mode==3.)c=mix(c,vec3(.58,.51,.67),.36);
   if(mode>6.5)c=mix(c,mix(vec3(.60,.53,.70),C,.16),smoothstep(295.,333.,P.y));
   if(mode>5.5 && mode<6.5) c=mix(vec3(.625,.55,.724),C,.18);
  #else
@@ -213,7 +262,11 @@ const frag=`
    shade=mix(shade,vec3(.92,.89,.99),backLight*.37);
    a=mix(a,smoothstep(-.22,.49,l),backLight*.7);
   }
-  if(mode==3.)shade=mix(vec3(.4,.34,.52),vec3(.75,.69,.84),b);
+  if(mode==3.)shade=mix(vec3(.52,.46,.64),vec3(.79,.74,.88),smoothstep(-.45,-.24,l));
+  if(D.z==3.){
+   shade=mix(vec3(.75,.68,.86),vec3(.87,.83,.94),smoothstep(-.48,.04,l));
+   a=smoothstep(-.08,.46,l);
+  }
   c*=mix(shade,vec3(1.),a)*(.962+.044*l);
   if(mode==1. && D.z<.5 && P.y>212. && P.y<262.){
     float jaw=smoothstep(212.,239.,P.y)*(1.-smoothstep(32.,60.,P.z));
@@ -233,7 +286,7 @@ const frag=`
     float gleam=sin(P.y*.038+P.x*.014+P.z*.032+sin(P.x*.045)*.7);
     c+=vec3(1.,.98,1.)*(.041*smoothstep(.65,.99,gleam)*smoothstep(.25,.84,h)+.051*max(0.,h));
   }
-  if(mode==3.)c+=vec3(.95,.98,1.)*(.39*smoothstep(.75,.86,h)+.37*pow(max(h,0.),33.)+.21*smoothstep(.05,.18,abs(n.y))*(1.-smoothstep(.18,.28,abs(n.y))));
+  if(mode==3.)c+=vec3(.95,.98,1.)*(.255*smoothstep(.72,.91,h)+.215*pow(max(h,0.),30.)+.145*smoothstep(.05,.18,abs(n.y))*(1.-smoothstep(.18,.28,abs(n.y))));
   // Soft silver finish shared by the fringe and the loose waves.
   if(mode>5.5 && mode<6.5){
    float silverLight=smoothstep(-.52,.58,l);
@@ -249,9 +302,13 @@ const frag=`
    c=mix(c,fabric,amount);
   }
   if(mode==4.)c=C;
+  #ifdef FEATURES
   if(mode==5.){ // sclera and iris on a curved eye surface
    float s=motion.y;
    vec2 p=vec2(abs(P.x)-31.9,P.y-191.1);
+   if(P.x<0.&&mood.x>.982)discard;
+   p.x+=sign(P.x)*.36*mood.x+.45*mood.y;
+   p.y+=.75*mood.y;
    vec2 uv=(p+vec2(.5,0.))/vec2(10.2-s*1.2,12.0-s*1.6);
    float r=length(uv);
    vec3 iris=mix(vec3(.32,.20,.48),vec3(.76,.63,.97),smoothstep(-.51,.34,uv.y));
@@ -269,10 +326,11 @@ const frag=`
    c+=vec3(1.,.96,1.)*gl;
    c+=vec3(.32,.48,.6)*(1.-smoothstep(.2,1.3,length(p-vec2(-3.,7.))));
   }
+  #endif
  #endif
  gl_FragColor=vec4(c,1.);
  }`;
-const material=outline=>new T.ShaderMaterial({defines:outline?{INK:1}:{},uniforms:{motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
+const material=(outline,face=false)=>new T.ShaderMaterial({defines:outline?{INK:1}:face?{FEATURES:1}:{},uniforms:{motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight,mood},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
 const toon=material(false),outline=material(true);
 function bake(){
  for(let [g,b] of batches){
@@ -288,13 +346,16 @@ function bake(){
    end.computeVertexNormals();endNormal=end.attributes.normal;
   }
   geo.setAttribute('extendedNormal',endNormal);
-  let mesh=new T.Mesh(geo,toon);mesh.frustumCulled=false;g.add(mesh);
+  if(g===features){
+   faceKeys.forEach((key,j)=>geo.setAttribute(key,new T.Float32BufferAttribute(faceTargets[j],3)))
+  }
+  let mesh=new T.Mesh(geo,g===features?material(false,true):toon);mesh.frustumCulled=false;g.add(mesh);
   if(b.ed.length){
    const border=new T.BufferGeometry();border.attributes=geo.attributes;border.setIndex(b.ed);
    mesh=new T.Mesh(border,outline);mesh.frustumCulled=false;g.add(mesh)
   }
  }
- batches.clear()
+ batches.clear();faceTargets.forEach(a=>a.length=0)
 }
 function ball(g,x,y,z,a,b,d,c,m=0,line=0,n=14){
  grid(g,n,max(6,floor(n*.66)),(u,v)=>{let w=sin(v*PI);return [x+a*w*sin(u*tau),y-b*cos(v*PI),z+d*w*cos(u*tau)]},c,m,line,true)
@@ -336,11 +397,12 @@ function faceZ(x,y,row=headrow(y)){
  let orbit=temple*(.58*bell((y-177)/7)-1.48*bell((y-191)/11));
  let cheek=2.75*bell((abs(x)-31)/20)*bell((y-215)/16);
  let brow=axis*(.54*bell((y-161)/21)-1.24*bell((y-190)/10.5));
- let bridge=3.8*bell(x/8.3)*bell((y-204.3)/10.7);
- let tip=4.92*bell(x/6.2)*bell((y-210.7)/5.4);
+ let bridge=3.68*bell(x/8.3)*bell((y-204.6)/11.85);
+ let tip=4.42*bell(x/6.35)*bell((y-210.6)/6.02);
  let chin=5.3*sm((y-204)/32)*(1-.82*sm((y-238)/21))*bell(x/27);
- let lips=axis*(1.17*bell((y-225.7)/6.4)+2.04*bell((y-230.65)/3.4)+1.69*bell((y-236.6)/2.7));
- let profile=axis*(.57*bell((y-251)/6.5)-.48*bell((y-222)/4.9));
+ // Spread the lip support across the lower face and soften the transition to the chin.
+ let lips=axis*(.95*bell((y-225.5)/7.4)+1.39*bell((y-230.6)/4.55)+1.29*bell((y-236.85)/4.02));
+ let profile=axis*(.63*bell((y-249.7)/7)+.12*bell((y-221.1)/5.5)-.52*sm((y-251)/9));
  return row[3]+jawDepth(y)+front*(row[2]+orbit+cheek+brow+bridge+tip+chin+lips+profile)
 }
 function chinTuck(y,z){return 5.2*sm((y-229)/27)*(1-sm((z-12)/40))}
@@ -370,7 +432,36 @@ for(let s of sides){
   let dy=(-6+10*v)*sin(PI*t),x=abs(p[0]);
   return [0,dy,faceZ(x,p[1]+dy)-faceZ(x,p[1])]
  }
+ // The lash line follows a shallow S, with a fine upturn at the tail.
+ // Use one margin for the white, liner and crease so they meet in profile.
+ function eyelid(p,edge,j,crease=null,lash=0){
+  let [x,y,z]=p,r=abs(x),t=cl((r-13.3)/39),arc=sin(PI*t),h=z-faceZ(x,y);
+  if(j===2||(j===0&&s<0)){
+   let margin=194.2-2.66*t-2.22*arc-.83*sin(2*PI*t+.32);
+   let depth=h,fold=margin;
+   if(crease!==null)fold-=1.42+(3.65+.54*crease)*arc;
+   else if(flex===5)depth=.4;
+   else{
+    let offset=y+p[3]-(195+3.2*cos((r-32)*.14));
+    if(edge){
+     // Tuck the lower edge and its fine lash just under the upper liner.
+     depth=.75;
+     offset=-1.12*arc+.12*offset
+    }else if(lash){
+     offset=mix(offset,y-upper(t),.72);
+     depth+=.09*(lash-1)
+    }
+    fold+=offset
+   }
+   return at(r+(32-r)*.085,fold,depth)
+  }
+  // Lower the top lid and firm the lower lid without tipping the corners.
+  let dy=j===1?.84*(1-t)+.16*t+arc*mix(1.12,-1.06,edge):
+   -.21*t+arc*mix(.88,-1.48,edge);
+  return at(r,y+dy,h)
+ }
  flex=5;
+ facePose=(p,t,v,j)=>eyelid(p,v,j);
  deform=lidDelta;
  grid(head,48,18,eyes,0xffffff,5);
  flex=6;
@@ -381,11 +472,15 @@ for(let s of sides){
   return [...at(x,y,lidHeight(x)),195+3.2*cos((x-32)*.14)-y+(top?-wide*b*.78:wide*b*.47)]
  };
  for(let top of [true,false]){
+  facePose=(p,t,w,j)=>eyelid(p,top?0:1,j);
   deform=(p,t)=>lidDelta(p,t,top?0:1);
   grid(head,52,4,(t,w)=>line(t,top,w-.14),top?((u,v)=>tint(0x2f1b43,0x684162,v*.61)):0xce8b97,4)
  }
  deform=null;
+ let lashLayer=0;
  function lash(points,color,bottom=false){
+  lashLayer++;
+  facePose=(p,u,v,j)=>eyelid(p,bottom?1:0,j,null,lashLayer);
   deform=p=>lidDelta(p,cl((abs(p[0])-13.3)/39),bottom?1:0);
   grid(head,20,2,(u,v)=>{
    let [x,y,w]=curve(points,u);return [...at(x,y-w*v,lidHeight(x)+.39),195+3.2*cos((x-32)*.14)-y+(x>51?(51-x)*.44:0)]
@@ -398,6 +493,7 @@ for(let s of sides){
  lash([[42,lashBase(42),0],[44,lashBase(44)+.57,.86],[46,198.5,0]],0xa87583,true);
  flex=7;
  const liftBrow=(p,dy)=>[0,dy,faceZ(p[0],p[1]+dy)-faceZ(p[0],p[1])];
+ facePose=(p,t,w,j)=>eyelid(p,0,j,w);
  deform=(p,t)=>liftBrow(p,-6*sin(PI*t));
  grid(head,32,2,(t,w)=>{
   let x=12+t*39,y=188-t*6-5.1*sin(t*PI)-.45*sm((t-.76)/.24)-.65*sin(t*PI)*w;return at(x,y,.94)
@@ -405,12 +501,18 @@ for(let s of sides){
  // Follow the brow ridge with a soft inner edge and a tapered tail.
  const brow=[[13.3,166.05,.23],[17,165.73,1.06],[25.4,164.72,1.34],
   [34.8,164.05,1.12],[42,165.2,.68],[49.7,167.55,.02]];
+ facePose=(p,t,w,j)=>{
+  let u=cl((abs(p[0])-13.3)/36.4),arch=sin(PI*u);
+  let dy=j===1?5.12-3.88*sm(u)+.46*arch:
+   -.76-1.8*arch+.61*u;
+  return add(p,liftBrow(p,dy))
+ };
  deform=p=>liftBrow(p,-7.7+7.9*sm((abs(p[0])-13.3)/36.4));
  grid(head,48,4,(t,w)=>{
   let [x,y,width]=curve(brow,t);
   return at(x,y+(.5-w)*width,1.55)
  },(t,w)=>tint(0xdaaeb0,0xad8194,sm(t/.35)*(.76+.16*w)*(1-.52*sm((t-.65)/.35))),4);
- deform=null;flex=0;
+ facePose=null;deform=null;flex=0;
  ball(head,...at(39,205.3,1.2),1.65,.7,.42,0xfffbf8,4);
 }
 // A small tapered glint sits flush against the nose.
@@ -430,16 +532,32 @@ function lip(u,v,open=false){
   -.98*t*t+.12*bell(t/.35)+.38*(v-.5)*sin(u*PI));
  return [x,y,faceZ(x,y)+(open?1.15:.62)]
 }
+// Press the lips together for focus, with a short, level middle.
+function lipPose(p,u,v,j){
+ let t=2*u-1,arc=max(0,1-t*t),x=(j===1?7.42:9.19)*t;
+ let y=mouthY+(j===1?-.72+1.22*pow(abs(t),2.45):.07-1.63*t*t-.48*t)
+   +(.39+.52*pow(abs(t),3))*(v-.5)*sqrt(arc);
+ return [x,y,faceZ(x,y)+.48]
+}
+facePose=lipPose;
 deform=(p,u,v)=>sub(lip(u,v,true),p);
 grid(head,40,24,lip,(u,v)=>tint(0x853851,0xffacac,sm((v-.46-(u-.5)**2*.72)*5)),4);
 for(let v of [0,1]){
+ facePose=(p,u,w,j)=>{
+  let end=bell((abs(2*u-1)-.82)/.19);
+  return add(lipPose(p,u,v,j),[0,(w-.5)*(.26+.36*sin(u*PI)+.51*end),.26])
+ };
  deform=(p,u)=>sub(lip(u,v,true),lip(u,v));
  grid(head,40,2,(u,w)=>add(lip(u,v),[0,(w-.5)*(.29+.37*sin(u*PI)),.36]),v?0xeaa5a5:0xbd7981,4)
 }
 const glintY=mouthY+3.6;
+facePose=(p,u,v,j)=>{
+ let y=glintY+(j===1?-.55:.07);
+ return add(p,[0,y-glintY,faceZ(0,y)-faceZ(0,glintY)+.08])
+};
 deform=()=>[0,8.3,faceZ(0,glintY+8.3)-faceZ(0,glintY)];
 ball(head,0,glintY,faceZ(0,glintY)+.82,2.35,.56,.3,0xffffff,4);
-flex=0;deform=null;
+facePose=null;flex=0;deform=null;
 // Swept ears with recessed concha
 for(let s of sides){
  let ear=(t,v)=>{
@@ -458,7 +576,7 @@ for(let s of sides){
   let r=p[3]*(1+.094*pow(k,3)+.025*cos(a*7))+(v*110%1>.00001?.63:0);
   return add(xyz(p),add(mul(x,r*sin(a)),mul(z,r*cos(a))))
  }
- grid(head,42,110,horn,(u,v)=>tint(0xfffbff,0xc2b4d7,(1-v)*.58+.095*cos(u*tau*6)),0,1.65,true);
+ grid(head,42,110,horn,(u,v)=>tint(0xfffbff,0xc2b4d7,(1-v)*.58+.095*cos(u*tau*6)),0,1.43,true);
  for(let i=1;i<10;i++)stroke(head,u=>horn(u,(i-.06-.062*sin(5*u*tau+i*1.3))/10),60,.66,0x92829f)
 }
 
@@ -525,10 +643,16 @@ function silkWave(g,path,tone,depthSide,count,seed){
     let body=sm((p[1]-196)/123);
     // Twist the split strands around the wave instead of laying them side by side.
     rz*=1+body*(.17+.09*cos(flow+part));
-    if(part)z+=body*d*(.31*sin(flow+part*1.8)+.13*depthSide)*blend
+    if(part)z+=body*d*(.31*sin(flow+part*1.8)+.13*depthSide)*blend;
+    // Round the shallow sections behind the ears and offset their overlapping folds in depth.
+    let sideBody=body*sm((abs(p[0])-62)/66)*(1-.74*sm((p[1]-625)/315));
+    let turn=sin(flow*.89+part*1.94);
+    rz+=sideBody*max(0,rx*.72-rz)*.46;
+    z+=sideBody*blend*d*((part?.21:.086)*turn+(part===1?-.082:.035))*(1-end)
    }
    let root=pts[0][3]>5?sm(v/.085):1;
    let cap=sqrt(max(0,1-cl((v-.946)/.054)**2))*root;
+   if(!close&&part)cap*=1-.62*sm((v-.89)/.11);
    let pos=add(xyz(p),add(mul(h,x),mul(w,z)));
    return {pos,w,rx:max(fine?.32:.45,rx)*cap,rz:max(.19,rz)*cap}
   });
@@ -724,20 +848,21 @@ function knot(g,x,y,z,r,slope=0){
   let a=i*PI/3+.24;
   let path=[[-.30,.17,.095],[-.30,-.17,.11],[-.30,-.48,.115],[-.21,-.71,.07],[.015,-.863,.03],[.278,-.846,-.04],[.488,-.676,-.1],[.565,-.435,-.13],[.508,-.244,-.135],[.24,-.10,-.10],[-.062,.078,-.02],[-.30,.17,.095]];
   let p=path.map(([u,v,w])=>[u*cos(a)-v*sin(a),u*sin(a)+v*cos(a),w]);
-  tube(local,p,.156,0x392c4a,4,0,10,48);
+  tube(local,p,.156,0x4d4061,4,0,10,48);
   tube(local,p.map(([a,b,c])=>[a,b,c+.08]),.112,silk,0,0,12,48);
   tube(local,p.map(([a,b,c])=>[a,b,c-.08]),.112,pearl,0,0,10,40)
  }
  return local
 }
-function jewel(g,x,y,z,r,ratio=1.44,blue=true){
- const path=[[x,y-r*ratio,z],[x+r,y,z],[x,y+r*ratio,z],[x-r,y,z],[x,y-r*ratio,z]];
+function jewel(g,x,y,z,r,ratio=1.44,blue=true,slope=0){
+ const h=r*ratio;
+ const path=[[x,y-h,z-h*slope],[x+r,y,z],[x,y+h,z+h*slope],[x-r,y,z],[x,y-h,z-h*slope]];
  for(let i=0;i<4;i++){
   let a=path[i],b=path[i+1];
   thread(g,[a,b],r*.187,ink);thread(g,[add(a,[0,0,r*.08]),add(b,[0,0,r*.08])],r*.15,silk,3);
   grid(g,2,2,(u,v)=>lerp(lerp(a,b,u),[x,y,z+r*.67],v),blue?[0x9fceff,0x6f89d0,0xc7edff,0xf4feff][i]:[0xf5f3ff,0x87749f,0xcbbfea,0xffffff][i],4)
  }
- ball(g,x-r*.21,y-r*.28,z+r*.56,r*.16,r*.21,r*.09,0xffffff,4,0,8)
+ ball(g,x-r*.21,y-r*.28,z+r*(.56-.28*slope),r*.16,r*.21,r*.09,0xffffff,4,0,8)
 }
 const sway=[];
 function tassel(g,x,y,z,l,r=6,free=true){
@@ -918,7 +1043,13 @@ for(let s of sides){
  }
 }
 chain(waist,seq(45,t=>bodPt(0,286+t*205,2.6)),11,1.28);
-for(let [y,r] of [[289,3],[305,5.6],[338,4.5],[365,4],[383,3],[403,8.5],[436,7.7],[478,2.8]])jewel(waist,...bodPt(0,y,5),r);
+// Keep the projection of the settings, fitting the metal rims to the
+// local pitch of the dress and the centre line of its chain.
+for(let [y,r] of [[289,3],[305,5.6],[338,4.5],[365,4],[383,3],[403,8.5],[436,7.7],[478,2.8]]){
+ let h=1.44*r,top=bodPt(0,y-h,0),bottom=bodPt(0,y+h,0);
+ let slope=(bottom[2]-top[2])/(bottom[1]-top[1]);
+ jewel(waist,...bodPt(0,y,4.7),r,1.44,true,slope)
+}
 for(let s of sides){
  stroke(waist,t=>bodPt(s*(.1+t*.15),393+44*t,1.5),10,.98,metal)
 }
@@ -1025,12 +1156,58 @@ function skirtColor(u,v,p,front){
  let tone=occlusion+.18*valley*valley+.12*sm((v-.76)/.24);
  return lerp(waistTint(p[1],p[0]),tint(silk,inner,tone),sm(v/.25))
 }
-grid(cloth,288,112,backD,(u,v,p)=>skirtColor(u,v,p,false),7);
-grid(cloth,96,112,frontD,(u,v,p)=>skirtColor(u,v,p,true),7);
+// Sample the two triangles of the actual pleat, including the diagonal
+// used by grid(). A small offset along its normal keeps the thread embedded.
+const stitches=new Map();
+function fabricPatch(fn,nu,nv,color){
+ const rows=seq(nv,v=>seq(nu,u=>fn(u,v)));
+ const normals=rows.map((row,j)=>row.map((p,i)=>{
+  let du=sub(row[min(nu,i+1)],row[max(0,i-1)]);
+  let dv=sub(rows[min(nv,j+1)][i],rows[max(0,j-1)][i]);
+  return unit(cross(du,dv))
+ }));
+ grid(cloth,nu,nv,(u,v)=>rows[Math.round(v*nv)][Math.round(u*nu)],color,7);
+ stitches.set(fn,(u,v,rise=.54)=>{
+  let x=cl(u)*nu,y=cl(v)*nv,i=min(nu-1,floor(x)),j=min(nv-1,floor(y));
+  let a=x-i,b=y-j;
+  function sample(r){
+   let p=r[j+1][i],q=r[j][i+1];
+   return a+b<=1?add(mul(r[j][i],1-a-b),add(mul(p,b),mul(q,a))):
+    add(mul(r[j+1][i+1],a+b-1),add(mul(p,1-a),mul(q,1-b)))
+  }
+  let position=sample(rows);
+  if(!rise)return position;
+  let pt=add(position,mul(unit(sample(normals)),rise));
+  pt.uv=[u,v];
+  return pt
+ })
+}
+// Round the cut edge back into a short return on the underside.
+// The first ring uses the panel vertices and its deformation channel.
+function turnedEdge(g,fn,n,depth,width,wrap=false){
+ let rings=seq(n,t=>{
+  let p=fn(t,1),inner=fn(t,1-depth);
+  let along=sub(fn(min(1,t+.5/n),1),fn(max(0,t-.5/n),1));
+  if(wrap&&(t===0||t===1))along=sub(fn(.5/n,1),fn(1-.5/n,1));
+  let normal=unit(cross(along,sub(p,inner)));
+  let toward=unit(cross(along,normal));
+  return [p,inner,normal,toward]
+ });
+ grid(g,n,6,(u,v)=>{
+  let [p,inner,normal,toward]=rings[Math.round(u*n)],a=min(1,v*1.2)*PI;
+  return add(v===1?inner:p,add(mul(normal,-width*(1-cos(a))),mul(toward,-width*sin(a))))
+ },(u,v)=>tint(0xfffbff,0xaa9ac0,.22+.61*sin(PI*v)+.14*v),7,0,wrap);
+ // Preserve the original fine binding at the outer turn of the hem.
+ let line=rings.map(([p,,normal,toward])=>sub(p,mul(add(normal,toward),width)));
+ tube(g,line,width*.91,0xab9bbc,4,0,6,n)
+}
+fabricPatch(backD,288,112,(u,v,p)=>skirtColor(u,v,p,false));
+fabricPatch(frontD,96,112,(u,v,p)=>skirtColor(u,v,p,true));
 for(let fn of [frontD,backD]){
- stroke(cloth,t=>fn(t,1),260,.92,0x9c8ead);
- stroke(cloth,t=>fn(t,.976,1.4),260,.77,0xd3c7e3);
- for(let u of [0,1])stroke(cloth,t=>fn(u,t),140,.75,0xa79ab8)
+ const n=fn===backD?288:96;
+ turnedEdge(cloth,fn,n,.006,.58);
+ stroke(cloth,t=>stitches.get(fn)(t,.976,.32),n*2,.67,0xd3c7e3);
+ for(let u of [0,1])stroke(cloth,t=>fn(u,t),140,.68,0xa79ab8)
 }
 // Left godet: a rippled insert behind the slit, independent of the train.
 function inset(u,v,o=0){
@@ -1040,19 +1217,38 @@ function inset(u,v,o=0){
  let z=mix(a[2],73+47*sm(v*1.8)+171*s,u)+f*(8+30*s)+sin(phase)*(3+15*s)*sm(3*u)+o;
  return lerp(a,[x,y,z],sm(v/.155))
 }
-grid(cloth,48,92,inset,(u,v)=>tint(silk,inner,.079+.086*(1-sin(14*u+3.2*v))+.23*(1-sm(v*1.7))),7);
+fabricPatch(inset,48,92,(u,v)=>tint(silk,inner,.079+.086*(1-sin(14*u+3.2*v))+.23*(1-sm(v*1.7))));
 stroke(cloth,t=>inset(1,t),126,.77,0xa193b1);
-stroke(cloth,t=>inset(t,1),70,.88,0x9e8db2);
+turnedEdge(cloth,inset,48,.006,.56);
 flounce(cloth,t=>inset(1,.055+.945*t,0),40,4.9,.35,1);
 // Scroll and leaf embroidery sewn to the pleats
+// Spread each stitch across the tangent plane, then sample the cloth
+// again at both sides. No round cord shows through the back of the train.
+function sewnLine(surface,path,steps,radius,color){
+ let samples=seq(steps,path),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ let edges=samples.map((p,i)=>{
+  let [u,v]=p.uv,eps=.0002;
+  let du=sub(surface(u+eps,v,0),surface(u-eps,v,0));
+  let dv=sub(surface(u,v+eps,0),surface(u,v-eps,0));
+  let tangent=sub(samples[min(i+1,steps)],samples[max(0,i-1)]);
+  let a=dot(dv,tangent),b=-dot(du,tangent);
+  let k=2*eps*radius/max(1e-7,Math.hypot(...add(mul(du,a),mul(dv,b))));
+  return [u,v,a*k,b*k]
+ });
+ grid(cloth,4,steps,(s,t)=>{
+  let [u,v,a,b]=edges[Math.round(t*steps)],w=2*s-1;
+  return surface(u+a*w,v+b*w,.22+.39*(1-w*w))
+ },color,4)
+}
 function embroidery(fn,u0,u1,N){
- function at(t,b=0,d=2.9){return fn(mix(u0,u1,t),.815-b*(fn===backD?.83:.68),d)}
- stroke(cloth,t=>at(t,.014*cos(N*t*tau)),N*28,1.45,0xb6a8c9);
+ const surface=stitches.get(fn);
+ function at(t,b=0){return surface(mix(u0,u1,t),.815-b*(fn===backD?.83:.68))}
+ sewnLine(surface,t=>at(t,.014*cos(N*t*tau)),N*48,1.34,0xb6a8c9);
  for(let j=0;j<N;j++){
   let base=(j+.5)/N;
   for(let s of sides){
    let a=t=>base+s*t/N;
-   stroke(cloth,t=>at(a(t*.42),.013+.039*sin(t*PI)-.019*t),24,1.33,0xb8aaca);
+   sewnLine(surface,t=>at(a(t*.42),.013+.039*sin(t*PI)-.019*t),36,1.26,0xb8aaca);
    for(let i=0;i<3;i++){
     grid(cloth,4,16,(u,v)=>at(a(.03+i*.094+v*.14+.039*(u-.5)*sin(v*PI)*2),.026+.009*i+(.037-i*.004)*v+.007*sin(v*PI*u)),0xc5b9d6,4)
    }
@@ -1064,26 +1260,28 @@ embroidery(backD,.01,.99,18);
 // The front motifs are spaced in projected cloth width, avoiding a pinch
 // where the surface curves down to the floor.
 function lace(fn,start,end,count,baseY){
+ const surface=stitches.get(fn);
  function point(u,d=0){
   let t=mix(start,end,cl(u)),y=baseY(t)-d,lo=.48,hi=.98;
-  for(let i=0;i<11;i++){let v=(lo+hi)/2;if(fn(t,v)[1]<y)lo=v;else hi=v}
-  return fn(t,(lo+hi)/2,3.7)
+  for(let i=0;i<14;i++){let v=(lo+hi)/2;if(surface(t,v,0)[1]<y)lo=v;else hi=v}
+  return surface(t,(lo+hi)/2)
  }
- stroke(cloth,t=>point(t,4*cos(t*tau*count)),count*32,1.56,0xab9ebe);
+ sewnLine(surface,t=>point(t,4*cos(t*tau*count)),count*56,1.35,0xab9ebe);
  for(let i=0;i<count;i++){
   let mid=(i+.5)/count;
   for(let s of sides){
    let p=(x,h)=>point(mid+s*x/count,h);
-   stroke(cloth,t=>p(.43*t,2+16*sin(PI*t)-3*t),24,1.38,0xb5a6c9);
-   stroke(cloth,t=>p(.255+.128*cos(PI*1.87*t-1.6)*(1-.43*t),27+12*sin(PI*1.87*t-1.6)*(1-.49*t)),26,1.34,0xb6a8c6);
+   sewnLine(surface,t=>p(.43*t,2+16*sin(PI*t)-3*t),32,1.38,0xb5a6c9);
+   sewnLine(surface,t=>p(.255+.128*cos(PI*1.87*t-1.6)*(1-.43*t),27+12*sin(PI*1.87*t-1.6)*(1-.49*t)),32,1.34,0xb6a8c6);
    for(let j=0;j<3;j++)grid(cloth,3,14,(u,v)=>p(.038+.09*j+.102*v+(u-.5)*.096*sin(PI*v),11+7*j+14*v),0xc0b1d3,4)
   }
-  stroke(cloth,t=>point(mid,6+41*t),16,1.32,0xab9dc0);
+  sewnLine(surface,t=>point(mid,6+41*t),16,1.32,0xab9dc0);
   grid(cloth,4,16,(u,v)=>point(mid+.13*(u-.5)*sin(PI*v)/count,37+23*v),0xb3a5c6,4)
  }
 }
 lace(frontD,.045,.95,3,t=>1336-95*(1-t)**2);
 lace(inset,.05,.94,2,t=>1358-14*t);
+stitches.clear();
 function flounce(g,edge,width,cycles,phase,dir,finish=1){
  // The attached edge follows the panel. The free edge rolls and hangs
  // farther down, with wider loops lower in each cascade.
@@ -1106,9 +1304,9 @@ function flounce(g,edge,width,cycles,phase,dir,finish=1){
   let a=roll(u,v),turn=.5-.5*sin(a-.28);
   return tint(silk,inner,.064+.41*turn*turn+.165*(1-u)**2+.068*sin(PI*u*3+a))
  },7);
- stroke(g,t=>fl(1,t),178,.76,0xa495b6);
+ turnedEdge(g,(u,v)=>fl(v,u),164,.037,.42);
  stroke(g,t=>fl(t,1),26,.69,0xa79aba);
- if(finish)stroke(g,t=>fl(.958,t),176,.54,0xe7dff3)
+ if(finish)stroke(g,t=>fl(.958,t),176,.49,0xe7dff3)
 }
 for(let s of sides){
  flounce(cloth,t=>backD(s>0?.057:.943,.014+.79*t),106,3.74,.7,s);
@@ -1117,13 +1315,15 @@ for(let s of sides){
 flounce(cloth,t=>frontD(0,.04+.96*t,0),46,4.12,.8,-1);
 flex=0;
 // Dipped waist chain, knot and pendants
-chain(root,[[-84,536,46],[-51,551,85],[4,577,102],[47,596,100],[80,597,87],[106,575,48],[99,556,-16],[46,553,-75],[0,550,-81],[-55,540,-62],[-84,536,-19],[-84,536,34]],29,1.85);
-knot(root,-79,538,62,21,-.52);
-knot(root,81,564,93,42,.32);
+chain(root,[[-84,536,42],[-51,551,78],[4,577,101],[47,596,94],[80,597,78],[106,575,46],[99,556,-16],[46,553,-75],[0,550,-81],[-55,540,-62],[-84,536,-19],[-84,536,34]],29,1.85);
+knot(root,-79,538,51,21,-.55);
+knot(root,81,564,81,42,.39);
 for(let x of [54,89,115]){
  let g=group(root,x,x===89?602:590,105-(x-54)*.19);
  sway.push([g,x]);
- chain(g,[[0,0,0],[0,35,6]],4,1.42);
+ // Seat each attachment on the sloping brooch. Keep its free end clear of the skirt.
+ let anchor=x===54?-11:x===89?-14:-22;
+ chain(g,[[0,0,anchor],[0,16,anchor*.34+3],[0,35,6]],4,1.42);
  if(x===89){
   jewel(g,0,49,7,12.5,1.55);jewel(g,0,86,7,10,1.5);
   tassel(g,0,106,6,66,11.1,false)
@@ -1164,8 +1364,8 @@ for(let s of sides){
    let v=band?t:max(0,(t-.2)/.8);
    return tint(silk,inner,.13-.141*pleat(u*tau,v)+.18*(1-sm(v/.43)))
   },7,0,true);
-  stroke(g,t=>fn(t,1),120,.76,0x9e8fb1);
-  stroke(g,t=>fn(t,.917),120,.68,0xc8bbd9);
+  turnedEdge(g,fn,96,.033,.54,true);
+  stroke(g,t=>fn(t,.917),120,.61,0xc8bbd9);
   for(let j=0;j<13;j++)stroke(g,t=>fn((j+t)/13,.9-.045*sin(PI*t)),14,.73,0xccbedb)
  }
  // A fitted lining and rounded elbow tuck inside both flounces.
@@ -1266,9 +1466,9 @@ for(let s of sides){
    return p
   };
   deform=(p,u,v)=>sub(panel(opened,u,v),p);
-  grid(wings,42,39,(u,v)=>panel(closed,u,v),(u,v)=>tint(0xa08ac8,0xf6efff,cl(.15+.68*v+.22*sin(PI*u)-.21*pow(cos(PI*u),8))),0);
+  grid(wings,56,42,(u,v)=>panel(closed,u,v),(u,v)=>tint(0xa08ac8,0xf6efff,cl(.17+.66*v+.20*sin(PI*u)-.14*pow(cos(PI*u),6))),0);
   deform=(p,u,v)=>sub(panel(opened,v,1),panel(closed,v,1));
-  thread(wings,seq(56,t=>panel(closed,t,1)),1.58,0x74608d)
+  tube(wings,seq(56,t=>panel(closed,t,1)),1.29,0x8b78a5,4,0,8,56)
  }
  for(let j=0;j<closed.length;j++){
   let a=mirror(closed[j],s),b=mirror(opened[j],s);
@@ -1278,7 +1478,7 @@ for(let s of sides){
    let end=add(xyz(center),add(mul(h,r*sin(tau*u)),mul(w,r*cos(tau*u))));
    return sub(end,p)
   };
-  tube(wings,a,null,(u,v)=>tint(pearl,0xc1b3db,.32*(1-cos(tau*u))),0,1.3,14,42)
+  tube(wings,a,null,(u,v)=>tint(pearl,0xc1b3db,.29*(1-cos(tau*u))),0,1.06,16,42)
  }
 }
 deform=null;flex=0;
@@ -1303,17 +1503,32 @@ flex=4;
   grid(tail,n,m,(u,v)=>pt(0,u,v),color,0)
  }
  tile(64,180,(u,v)=>[u*tau,v,-.6],0x88759f);
- let rows=62,cols=12;
+ // Keep the original pitch at the base. Distribute the last courses by
+ // arc length and girth in both poses, using a single layout for the morph.
+ let density=[0];
+ for(let k=1;k<=600;k++){
+  let distance=i=>Math.hypot(...xyz(sub(frames[i][k][0],frames[i][k-1][0])));
+  let speed=mix(distance(0),distance(1),.33);
+  let radius=frames[0][k][0][3],step=speed/(5.5+radius*.33);
+  let rate=mix(62/600,max(57/600,step),sm((k/600-.4)/.3));
+  density.push(density[k-1]+rate)
+ }
+ let rows=Math.round(density[600]),cols=12;
+ function course(row){
+  let dist=cl(row,0,rows)+(density[600]-rows)*sm((row-29)/(rows-29)),lo=0,hi=600;
+  while(hi-lo>1){let mid=floor((lo+hi)/2);if(density[mid]<dist)lo=mid;else hi=mid}
+  return (lo+(dist-density[lo])/(density[hi]-density[lo]))/600
+ }
  for(let j=0;j<=rows;j++)for(let i=0;i<cols;i++){
-  let hue=.5+.5*cos(i*36+j*7);
+  let hue=.5+.5*cos(i*36+j*7),tone=.5*sm((course(j)*62-15)/39);
   tile(6,8,(u,v)=>{
    let span=1-abs(2*v-1),a=(i+.5*(j%2)+(u-.5)*span)*tau/cols;
-   let t=(j+2*v-1+.17*sin(PI*span))/rows,h=.3+2.8*sin(u*PI)*sin(v*PI)+2.1*v;
+   let t=course(j+2*v-1+.17*sin(PI*span)),h=.3+2.8*sin(u*PI)*sin(v*PI)+2.1*v;
    return [a,t,h]
-  },(u,v)=>tint(tint(0xfffbff,0xcab6ed,.17*hue+.24*v+.5*sm((j-15)/39)),0x8a6dad,(abs(u-.5)>.49||v==1||v==0)?.25+.11*v:0))
+  },(u,v)=>tint(tint(0xfffbff,0xcab6ed,.17*hue+.24*v+tone),0x8a6dad,(abs(u-.5)>.49||v==1||v==0)?.25+.11*v:0))
  }
  for(let j=5;j<54;j+=2)for(let k of [-1,1]){
-  tile(8,12,(u,v)=>[PI/2+k*.29+(u-.5)*.64*(1-v),(j+3.7*v)/rows,1.7+v*18+sin(PI*u)*6*(1-v)],(u,v)=>tint(pearl,0xa695bc,.4*abs(2*u-1)+.15*v))
+  tile(8,12,(u,v)=>[PI/2+k*.29+(u-.5)*.64*(1-v),(j+3.7*v)/62,1.7+v*18+sin(PI*u)*6*(1-v)],(u,v)=>tint(pearl,0xa695bc,.4*abs(2*u-1)+.15*v))
  }
 }
 flex=0;deform=null;
@@ -1357,8 +1572,10 @@ const icons={
  wave:'M8 12 5 6Q4 3 7 4l4 6-3-7q0-2 2-1l4 7-2-6q1-2 3 0l3 7-1-4q1-2 2 0l2 7c1 9-9 12-14 6l-5-6q0-3 3-1l3 2M2 3l2 2M2 8h1',
  wings:'M11 18C9 9 6 7 2 4c8 1 9 7 9 7M13 18c2-9 5-11 9-14-8 1-9 7-9 7M2 4l2 8q4-2 7 6M22 4l-2 8q-4-2-7 6',
  magic:'m12 4 8 5v8l-8 5-8-5V9l8-5ZM4 9l8 5 8-5M12 14v8M4 1v5M1.5 3.5h5M20 1v3M18.5 2.5h3',
- smile:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M8 10h.1m7.8 0h.1M8 14q4 6 8 0',
+ smile:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M8 10h.1m7.8 0h.1M9 15q3 2 6 0',
+ wink:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6.5 10.5q2-2.2 4 0M16 10h.1M8 14q4 5 8 0',
  oh:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M8 9h.1m7.8 0h.1M14 15a2 2.5 0 1 1-4 0 2 2.5 0 1 1 4 0',
+ focus:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6.6 8l3.6 .6m3.6 0 3.6-.6M8 11h.1m7.8 0h.1M9 16q3-1 6 0',
  face:'M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M16 11a4 4 0 1 1-8 0 4 4 0 1 1 8 0M6 19q6-8 12 0',
  reset:'M4 11a8 8 0 1 1 2 6M4 5v6h6',pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8L6 4Z'
 };
@@ -1368,14 +1585,28 @@ function button(panel,k,label,title,cb){
  let a=document.createElement('button');a.innerHTML=svg(k)+label;a.title=title;a.setAttribute('aria-label',title);a.onclick=cb;$(panel).append(a);return a
 }
 let goal=0,emotion=0,stopped=false;
+// Blend directly from the current expression, even on rapid successive clicks.
+const faceMix=[0,0,0];
+function blendFace(amount){
+ for(let i=0;i<faceMix.length;i++)faceMix[i]=mix(faceMix[i],+(emotion===i+1),amount);
+ mood.value.set(faceMix[1],faceMix[2])
+}
 let poses=['待機','手を振る','翼を開く','創作'].map((label,i)=>button('nav',['stand','wave','wings','magic'][i],label,i===2?'翼を開く（驚きのポーズ）':label,()=>{goal=i;emotion=+(i===2);
  if(stopped){
   weights=weights.map((_,j)=>+(j===goal));
-  spread=weights[2];lift=follow=[0,.94,1,.83][goal];surprise=emotion
+  spread=weights[2];lift=follow=[0,.94,1,.83][goal];blendFace(1)
  }
  select()}));
 $('nav').append(document.createElement('i'));
-let expressions=['微笑み','驚き'].map((label,i)=>button('nav',['smile','oh'][i],label,'表情・'+label,()=>{emotion=i;if(stopped)surprise=i;select()}));
+const expressions=[];
+for(const [i,label,icon,ref] of [
+ [0,'通常','smile','穏やか'],[2,'微笑み','wink','片目を閉じる'],
+ [1,'驚き','oh'],[3,'真剣','focus']
+]){
+ expressions[i]=button('nav',icon,label,'表情・'+label+(ref?'（'+ref+'）':''),()=>{
+  emotion=i;if(stopped)blendFace(1);select()
+ })
+}
 function select(){
  poses.forEach((b,i)=>b.setAttribute('aria-pressed',i===goal));
  expressions.forEach((b,i)=>b.setAttribute('aria-pressed',i===emotion))
@@ -1449,7 +1680,7 @@ function camera(dt,open){
  cam.position.set(3500*sin(yaw)*cos(pitch)+x*cos(yaw),-y+3500*sin(pitch),3500*cos(yaw)*cos(pitch)-x*sin(yaw));
  cam.rotation.order='YXZ';cam.rotation.set(-pitch,yaw,0);cam.updateProjectionMatrix()
 }
-let time=0,last=performance.now(),weights=[1,0,0,0],surprise=0,spread=0,lift=0,follow=0;
+let time=0,last=performance.now(),weights=[1,0,0,0],spread=0,lift=0,follow=0;
 function animate(now){
  const dt=cl((now-last)*.001,0,.07);last=now;
  const step=stopped?0:dt;
@@ -1457,14 +1688,14 @@ function animate(now){
  const t=time,breathe=sin(t*1.82);
  for(let j=0;j<4;j++)weights[j]=mix(weights[j],+(goal==j),1-exp(-step*5.8));
  let [idle,wave,shock,create]=weights;
- surprise=mix(surprise,emotion,1-exp(-step*9.5));
+ blendFace(1-exp(-step*9.5));
  spread=mix(spread,shock,1-exp(-step*5.7));
  lift=mix(lift,shock+wave*.94+create*.83,1-exp(-step*3.5));
  follow=mix(follow,lift,1-exp(-step*3.3));
  let blink=0;
  for(let center of [2.83,6.5,6.84,11.45])blink=max(blink,sm(1-abs(t%13.56-center)/.124));
  let wingsOpen=cl(.035+.029*sin(t*1.62-.85)+spread*(.92+.043*sin(3.36*t))+.077*wave);
- motion.value.set(t,surprise,blink,wingsOpen);
+ motion.value.set(t,faceMix[0],blink,wingsOpen);
  bend.value.set(spread,follow,sin(2.14*t-2)*follow,.28*(spread-shock));
  waist.hinge.scale.y=1+.008*breathe+.014*shock;
  waist.hinge.rotation.z=.006*sin(1.07*t)+.038*wave-.038*create;
