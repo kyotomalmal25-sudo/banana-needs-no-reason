@@ -1,0 +1,1827 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude 3D</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#f4e9dc;font-family:"Yu Gothic UI","Hiragino Sans","Meiryo",sans-serif;}
+  #c{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline:none;}
+  #c.drag{cursor:grabbing;}
+  #title{position:fixed;left:18px;top:14px;color:#6b3a1f;pointer-events:none;user-select:none;}
+  #title b{font-family:Georgia,"Times New Roman",serif;font-size:26px;letter-spacing:1px;font-weight:600;}
+  #title span{display:block;font-size:12px;color:#9a6a48;margin-top:2px;}
+  #ui{position:fixed;left:14px;bottom:14px;display:flex;flex-direction:column;gap:7px;padding:10px 12px;background:rgba(255,250,243,.82);border:1px solid #e2c9ad;border-radius:12px;box-shadow:0 4px 18px rgba(120,70,30,.12);backdrop-filter:blur(4px);}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+  .lab{font-size:12px;color:#8a5a38;width:40px;flex:none;}
+  button{font:inherit;font-size:13px;padding:6px 12px;border-radius:999px;border:1px solid #d9b48e;background:#fffaf4;color:#6b3a1f;cursor:pointer;transition:background .2s,color .2s,transform .1s;}
+  button:hover{background:#fde9d6;}
+  button:active{transform:scale(.96);}
+  button.on{background:#e2702c;border-color:#c85a1c;color:#fff;}
+  #hint{position:fixed;right:14px;bottom:14px;font-size:12px;color:#9a6a48;background:rgba(255,250,243,.7);padding:6px 10px;border-radius:8px;pointer-events:none;user-select:none;}
+  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#a33;font-size:14px;padding:20px;text-align:center;}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0"></canvas>
+<div id="title"><b>Claude</b><span>Victorian Librarian ・ three.js toon model</span></div>
+<div id="ui">
+  <div class="row"><span class="lab">ポーズ</span>
+    <button data-pose="idle" class="on">待機</button>
+    <button data-pose="wave">手を振る</button>
+    <button data-pose="walk">歩く</button>
+    <button data-pose="surprise">驚く</button>
+    <button data-pose="bow">お辞儀</button>
+  </div>
+  <div class="row"><span class="lab">表情</span>
+    <button data-expr="smile" class="on">通常の笑顔</button>
+    <button data-expr="surprise">驚き</button>
+  </div>
+  <div class="row"><span class="lab">視点</span>
+    <button id="reset">リセット</button>
+    <button id="spin">自動回転</button>
+  </div>
+</div>
+<div id="hint">ドラッグ: 回転 ／ ホイール・ピンチ: ズーム</div>
+<div id="err"></div>
+<script type="module">
+import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.170.0/three.module.min.js';
+THREE.ColorManagement.enabled = false;
+
+// ------------------------------------------------------------------
+//  基本セットアップ
+// ------------------------------------------------------------------
+const HASH = Object.fromEntries(location.hash.slice(1).split('&').filter(Boolean).map(s => s.split('=')));
+let simTime = parseFloat(HASH.t ?? 0);
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 80);
+
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const TAU = Math.PI * 2;
+// 決定的な乱数
+let _seed = 12345;
+const rnd = () => { _seed = (_seed * 16807) % 2147483647; return (_seed - 1) / 2147483646; };
+
+// ------------------------------------------------------------------
+//  トゥーンシェーダ（ハイライト＋影2段階＋リム＋パターン）
+// ------------------------------------------------------------------
+const SH = { light: { value: V3(-0.42, 0.62, 0.66).normalize() }, time: { value: 0 } };
+const TOON_VS = `
+varying vec3 vN; varying vec3 vV; varying vec2 vUv; varying vec3 vOP;
+void main(){
+  vUv = uv; vOP = position;
+  vec4 mv = modelViewMatrix * vec4(position,1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = -mv.xyz;
+  gl_Position = projectionMatrix * mv;
+}`;
+const TOON_FS = `
+uniform vec3 uC, uS1, uS2, uRimC, uLight;
+uniform float uT1, uT2, uRim, uSpec, uTime, uPat, uRep, uGold, uRing;
+uniform vec4 uEdge; uniform vec2 uBand;
+varying vec3 vN; varying vec3 vV; varying vec2 vUv; varying vec3 vOP;
+#define TAU2 6.2831853
+float vine(vec2 p){
+  float s = 0.5 + 0.17*sin(p.x*6.2832);
+  float m = 1.0 - smoothstep(0.03, 0.06, abs(p.y - s));
+  for(int i=0;i<4;i++){
+    float fx = floor(p.x) + (float(i)+0.5)*0.25;
+    float sy = 0.5 + 0.17*sin(fx*6.2832);
+    float side = (mod(float(i),2.0) < 1.0) ? 1.0 : -1.0;
+    vec2 d = p - vec2(fx + 0.04, sy + side*0.2);
+    float a = side*0.8;
+    vec2 r = vec2(cos(a)*d.x - sin(a)*d.y, sin(a)*d.x + cos(a)*d.y);
+    float e = length(r / vec2(0.075, 0.2));
+    m = max(m, 1.0 - smoothstep(0.8, 1.0, e));
+  }
+  return m;
+}
+void main(){
+  vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
+  vec3 v = normalize(vV);
+  vec3 c0 = uC, c1 = uS1, c2 = uS2;
+  float g = uGold;
+  if(uPat > 0.5){
+    if(uEdge.x>0.0) g = max(g, 1.0-step(uEdge.x, vUv.x));
+    if(uEdge.y>0.0) g = max(g, step(1.0-uEdge.y, vUv.x));
+    if(uEdge.z>0.0) g = max(g, 1.0-step(uEdge.z, vUv.y));
+    if(uEdge.w>0.0) g = max(g, step(1.0-uEdge.w, vUv.y));
+  }
+  if(uPat > 1.5 && uPat < 2.5 && vUv.y > uBand.x && vUv.y < uBand.y){
+    vec2 p = vec2(vUv.x*uRep, (vUv.y-uBand.x)/(uBand.y-uBand.x));
+    float vm = vine(p);
+    c0 = mix(c0, vec3(0.95,0.58,0.27), vm); c1 = mix(c1, vec3(0.86,0.47,0.21), vm); c2 = mix(c2, vec3(0.74,0.37,0.17), vm);
+  }
+  if(uPat > 2.5 && uPat < 3.5){
+    float du = fract(vUv.x - uBand.x + 0.5) - 0.5;
+    float hw = 0.085;
+    float xa = abs(du)/hw;
+    float fv = fract(vUv.y*uRep);
+    if(xa < 1.35){
+      float strip = smoothstep(1.35,1.2,xa);
+      c0 = mix(c0, c0*0.93, strip*0.5);
+      float d = abs(xa - abs(fv-0.5)*2.0);
+      float lace = (1.0 - smoothstep(0.12, 0.24, d)) * step(xa, 1.02);
+      float eye = 1.0 - smoothstep(0.16, 0.26, length(vec2(xa-1.08, (fv-0.5)*1.6)));
+      vec3 lc = vec3(0.70,0.36,0.16);
+      c0 = mix(c0, lc, lace); c1 = mix(c1, lc*0.8, lace); c2 = mix(c2, lc*0.62, lace);
+      g = max(g, eye);
+    }
+  }
+  if(uPat > 3.5 && uPat < 4.5){
+    float l = step(0.55, fract(vOP.z*700.0));
+    c0 *= 1.0 - 0.07*l; c1 *= 1.0 - 0.07*l; c2 *= 1.0 - 0.07*l;
+  }
+  c0 = mix(c0, vec3(0.90,0.69,0.33), g); c1 = mix(c1, vec3(0.74,0.50,0.21), g); c2 = mix(c2, vec3(0.56,0.35,0.14), g);
+  float ndl = dot(n, uLight)*0.5 + 0.5;
+  float a1 = smoothstep(uT1-0.018, uT1+0.018, ndl);
+  float a2 = smoothstep(uT2-0.018, uT2+0.018, ndl);
+  vec3 col = mix(c2, mix(c1, c0, a1), a2);
+  float fr = 1.0 - max(dot(n, v), 0.0);
+  col += uRimC * smoothstep(0.58, 0.78, fr) * uRim * (0.35 + 0.65*a1);
+  vec3 h = normalize(uLight + v);
+  float nh = dot(n, h);
+  if(uSpec > 0.0){
+    float streak = 0.5 + 0.5*sin(vUv.x*31.0 + vUv.y*9.0 + sin(vUv.y*23.0)*1.5);
+    col += vec3(1.0,0.86,0.62) * uSpec * smoothstep(0.83, 0.88, nh) * smoothstep(0.25,0.6,streak);
+  }
+  if(g > 0.5) col += vec3(1.0,0.92,0.65) * 0.32 * smoothstep(0.9, 0.95, nh);
+  if(uRing > 0.0){
+    float band = smoothstep(0.035, 0.0, abs(vUv.y - 0.74 - 0.012*sin(vUv.x*TAU2*3.0)));
+    float st = smoothstep(0.2, 0.7, 0.5 + 0.5*sin(vUv.x*170.0 + sin(vUv.x*37.0)*2.0));
+    col = mix(col, vec3(1.0,0.78,0.5), band * st * uRing * smoothstep(0.15, 0.55, dot(n, v)) * (0.5 + 0.5*a1));
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const col3 = (h) => new THREE.Color(h);
+function toonMat(hex, o = {}) {
+  const base = col3(hex);
+  const s1 = o.s1 !== undefined ? col3(o.s1) : base.clone().multiply(col3(0xdcbcbd));
+  const s2 = o.s2 !== undefined ? col3(o.s2) : base.clone().multiply(col3(0xb38f99));
+  const m = new THREE.ShaderMaterial({
+    vertexShader: TOON_VS, fragmentShader: TOON_FS,
+    uniforms: {
+      uC: { value: base }, uS1: { value: s1 }, uS2: { value: s2 },
+      uRimC: { value: col3(o.rimC !== undefined ? o.rimC : 0xfff0e0) }, uLight: SH.light, uTime: SH.time,
+      uT1: { value: o.t1 ?? 0.56 }, uT2: { value: o.t2 ?? 0.30 }, uRim: { value: o.rim ?? 0.18 },
+      uSpec: { value: o.spec ?? 0 }, uPat: { value: o.pat ?? 0 }, uRep: { value: o.rep ?? 1 },
+      uEdge: { value: new THREE.Vector4(...(o.edge || [0, 0, 0, 0])) }, uBand: { value: new THREE.Vector2(...(o.band || [0, 0])) },
+      uGold: { value: o.gold ?? 0 }, uRing: { value: o.ring ?? 0 },
+    },
+    side: o.side ?? THREE.FrontSide,
+  });
+  return m;
+}
+const OL_VS = `uniform float uW;
+void main(){
+  vec4 mv = modelViewMatrix * vec4(position,1.0);
+  vec3 n = normalize(normalMatrix * normal);
+  float d = clamp(-mv.z, 0.35, 9.0);
+  mv.xyz += n * uW * d;
+  gl_Position = projectionMatrix * mv;
+}`;
+const OL_FS = `uniform vec3 uC; void main(){ gl_FragColor = vec4(uC,1.0); }`;
+const _olCache = new Map();
+function outlineMat(hex, w) {
+  const key = hex + '_' + w;
+  if (_olCache.has(key)) return _olCache.get(key);
+  const m = new THREE.ShaderMaterial({ vertexShader: OL_VS, fragmentShader: OL_FS, side: THREE.BackSide,
+    uniforms: { uC: { value: col3(hex) }, uW: { value: 0.00075 * w } } });
+  _olCache.set(key, m);
+  return m;
+}
+
+// パレット
+const PAL = {
+  skin: 0xffe6d6, skinS1: 0xf6c2ad, skinS2: 0xe29d8c,
+  hair: 0xee7433, hairS1: 0xcf5424, hairS2: 0xa63d1d, hairLine: 0x6e2610,
+  ivory: 0xfaf1e4, ivoryS1: 0xead6c4, ivoryS2: 0xcdb3a3,
+  black: 0x3b2c28, blackS1: 0x2a1f1d, blackS2: 0x1d1514,
+  orange: 0xf07a32, orangeS1: 0xd65a22, orangeS2: 0xb0441a,
+  gold: 0xe2ae55, goldS1: 0xbe8233, goldS2: 0x8f5c21,
+  brown: 0x6b3d24, line: 0x4a2a1c,
+};
+const MAT = {
+  skin: toonMat(PAL.skin, { s1: PAL.skinS1, s2: PAL.skinS2, t1: 0.42, t2: 0.2, rim: 0.12, rimC: 0xffd8c8 }),
+  hair: toonMat(PAL.hair, { s1: PAL.hairS1, s2: PAL.hairS2, t1: 0.52, t2: 0.3, rim: 0.28, rimC: 0xffc89a }),
+  hairCap: toonMat(PAL.hair, { s1: PAL.hairS1, s2: PAL.hairS2, t1: 0.52, t2: 0.3, rim: 0.28, rimC: 0xffc89a, ring: 0.85 }),
+  hairIn: toonMat(0xd95e28, { s1: 0xb8461d, s2: 0x933417, t1: 0.55, t2: 0.32, rim: 0.1 }),
+  ivory: toonMat(PAL.ivory, { s1: PAL.ivoryS1, s2: PAL.ivoryS2, rim: 0.12 }),
+  black: toonMat(PAL.black, { s1: PAL.blackS1, s2: PAL.blackS2, rim: 0.35, rimC: 0xb08a6a }),
+  orange: toonMat(PAL.orange, { s1: PAL.orangeS1, s2: PAL.orangeS2, rim: 0.2, rimC: 0xffd0a0 }),
+  gold: toonMat(PAL.gold, { s1: PAL.goldS1, s2: PAL.goldS2, rim: 0.3, rimC: 0xfff0c0, gold: 0 }),
+  brown: toonMat(PAL.brown, { s1: 0x4e2a18, s2: 0x371c10, rim: 0.2 }),
+  dark: toonMat(0x2c1e1a, { s1: 0x211613, s2: 0x170f0d, rim: 0.3, rimC: 0x9a7a60 }),
+  pages: toonMat(0xf6ead2, { s1: 0xe2cfb2, s2: 0xc9b195, pat: 4 }),
+};
+// 金縁付きのバリエーション
+function trimMat(baseKey, edge, extra = {}) {
+  const src = MAT[baseKey].uniforms;
+  return toonMat(src.uC.value.getHex(), Object.assign({ s1: src.uS1.value.getHex(), s2: src.uS2.value.getHex(), pat: 1, edge, rim: src.uRim.value, rimC: src.uRimC.value.getHex() }, extra));
+}
+
+// ------------------------------------------------------------------
+//  ジオメトリ補助
+// ------------------------------------------------------------------
+function smoothOutlineGeo(g) {
+  const geo = g.index ? g.toNonIndexed() : g.clone();
+  const pos = geo.attributes.position, nor = geo.attributes.normal;
+  const map = new Map();
+  const key = (i) => `${Math.round(pos.getX(i) * 1e4)}_${Math.round(pos.getY(i) * 1e4)}_${Math.round(pos.getZ(i) * 1e4)}`;
+  for (let i = 0; i < pos.count; i++) {
+    const k = key(i); let a = map.get(k); if (!a) { a = V3(); map.set(k, a); }
+    a.x += nor.getX(i); a.y += nor.getY(i); a.z += nor.getZ(i);
+  }
+  for (let i = 0; i < pos.count; i++) { const a = map.get(key(i)).clone().normalize(); nor.setXYZ(i, a.x, a.y, a.z); }
+  return geo;
+}
+// 楕円断面のロフト（回転体）。levels: {y, rx, rzf, rzb, x0, z0}
+function catmull(p0, p1, p2, p3, t) {
+  const t2 = t * t, t3 = t2 * t;
+  return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+}
+function levelAt(levels, t) {
+  const n = levels.length; const i = Math.min(Math.floor(t), n - 2); const f = t - i;
+  const L0 = levels[Math.max(i - 1, 0)], L1 = levels[i], L2 = levels[i + 1], L3 = levels[Math.min(i + 2, n - 1)];
+  const out = {};
+  for (const k of ['y', 'rx', 'rzf', 'rzb', 'x0', 'z0']) {
+    const g = (L) => L[k] ?? (k === 'rzf' || k === 'rzb' ? (L.rz ?? L.rx) : 0);
+    out[k] = catmull(g(L0), g(L1), g(L2), g(L3), f);
+  }
+  return out;
+}
+function loft(levels, o = {}) {
+  const seg = o.seg ?? 32, sub = o.sub ?? 4;
+  const rows = (levels.length - 1) * sub + 1;
+  const pos = [], uv = [], idx = [];
+  for (let r = 0; r < rows; r++) {
+    const L = levelAt(levels, r / sub); const v = r / (rows - 1);
+    for (let s = 0; s <= seg; s++) {
+      const u = s / seg; const th = (u - 0.5) * TAU;
+      const sx = Math.sin(th), cz = Math.cos(th);
+      const k = o.rf ? o.rf(th, v, u) : 1;
+      const rz = cz >= 0 ? L.rzf : L.rzb;
+      const y = L.y + (o.yf ? o.yf(th, v, u) : 0);
+      pos.push(L.x0 + sx * L.rx * k, y, L.z0 + cz * rz * k);
+      uv.push(u, v);
+    }
+  }
+  const W = seg + 1;
+  for (let r = 0; r < rows - 1; r++) for (let s = 0; s < seg; s++) {
+    const a = r * W + s, b = a + 1, c = a + W, d = c + 1;
+    // 外向き（levelsは上→下の順を想定）
+    if (o.up) { idx.push(a, b, c, b, d, c); } else { idx.push(a, c, b, b, c, d); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const n = g.attributes.normal;
+  for (let r = 0; r < rows; r++) {
+    const a = r * W, b = r * W + seg;
+    const x = n.getX(a) + n.getX(b), y = n.getY(a) + n.getY(b), z = n.getZ(a) + n.getZ(b);
+    const l = Math.hypot(x, y, z) || 1;
+    n.setXYZ(a, x / l, y / l, z / l); n.setXYZ(b, x / l, y / l, z / l);
+  }
+  return g;
+}
+
+// 厚みつきグリッド布（毎フレーム変形可）。P: 中心面の座標（nu*nv*3）
+class SolidGrid {
+  constructor(nu, nv, thick, o = {}) {
+    this.nu = nu; this.nv = nv; this.t = thick; this.wrap = !!o.wrapU; this.flip = !!o.flip;
+    this.P = new Float32Array(nu * nv * 3);
+    this.N = new Float32Array(nu * nv * 3);
+    const nGrid = nu * nv;
+    const bnd = []; // 境界 (i,j, ei,ej: 外向き方向の符号)
+    if (!this.wrap) {
+      for (let j = 0; j < nv; j++) bnd.push([0, j, 'u0']);
+      for (let j = nv - 1; j >= 0; j--) bnd.push([nu - 1, j, 'u1']);
+    }
+    for (let i = 0; i < nu; i++) bnd.push([i, 0, 'v0']);
+    for (let i = nu - 1; i >= 0; i--) bnd.push([i, nv - 1, 'v1']);
+    this.bnd = bnd;
+    const total = nGrid * 2 + bnd.length * 2;
+    this.geo = new THREE.BufferGeometry();
+    this.pos = new Float32Array(total * 3); this.nor = new Float32Array(total * 3);
+    const uv = new Float32Array(total * 2);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const k = j * nu + i; const u = this.wrap ? i / nu : i / (nu - 1), v = j / (nv - 1);
+      uv[k * 2] = u; uv[k * 2 + 1] = v; uv[(k + nGrid) * 2] = u; uv[(k + nGrid) * 2 + 1] = v;
+    }
+    bnd.forEach((b, q) => {
+      const u = this.wrap ? b[0] / nu : b[0] / (nu - 1), v = b[1] / (nv - 1);
+      for (const off of [0, 1]) { const k = nGrid * 2 + q * 2 + off; uv[k * 2] = u; uv[k * 2 + 1] = v; }
+    });
+    const idx = [];
+    const I = (i, j) => j * nu + (i % nu);
+    const uMax = this.wrap ? nu : nu - 1;
+    for (let j = 0; j < nv - 1; j++) for (let i = 0; i < uMax; i++) {
+      const a = I(i, j), b = I(i + 1, j), c = I(i, j + 1), d = I(i + 1, j + 1);
+      if (!this.flip) { idx.push(a, c, b, b, c, d); idx.push(a + nGrid, b + nGrid, c + nGrid, b + nGrid, d + nGrid, c + nGrid); }
+      else { idx.push(a, b, c, b, d, c); idx.push(a + nGrid, c + nGrid, b + nGrid, b + nGrid, c + nGrid, d + nGrid); }
+    }
+    this.stripIdxBase = idx.length;
+    // 境界帯は連続する境界点同士をつなぐ（同じ辺上のみ）
+    this.stripPairs = [];
+    for (let q = 0; q < bnd.length; q++) {
+      const q2 = (q + 1) % bnd.length;
+      if (!this.wrap && bnd[q][2] !== bnd[q2][2]) continue;
+      if (this.wrap && bnd[q][2] !== bnd[q2][2]) continue;
+      this.stripPairs.push([q, q2]);
+    }
+    if (this.wrap) { // 周回: 端と始点をつなぐ
+      const firstV0 = bnd.findIndex(b => b[2] === 'v0'); const lastV0 = bnd.length / 2 - 1;
+      this.stripPairs.push([lastV0, firstV0]);
+      const firstV1 = bnd.length / 2; const lastV1 = bnd.length - 1;
+      this.stripPairs.push([lastV1, firstV1]);
+    }
+    this.idx = idx; this.nGrid = nGrid;
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    this._stripReady = false;
+  }
+  _normals() {
+    const { nu, nv, P, N } = this; const w = this.wrap;
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const il = w ? (i - 1 + nu) % nu : Math.max(i - 1, 0), ir = w ? (i + 1) % nu : Math.min(i + 1, nu - 1);
+      const jd = Math.max(j - 1, 0), ju = Math.min(j + 1, nv - 1);
+      const a = (j * nu + il) * 3, b = (j * nu + ir) * 3, c = (jd * nu + i) * 3, d = (ju * nu + i) * 3;
+      const dux = P[b] - P[a], duy = P[b + 1] - P[a + 1], duz = P[b + 2] - P[a + 2];
+      const dvx = P[d] - P[c], dvy = P[d + 1] - P[c + 1], dvz = P[d + 2] - P[c + 2];
+      // n = dv x du
+      let nx = dvy * duz - dvz * duy, ny = dvz * dux - dvx * duz, nz = dvx * duy - dvy * dux;
+      if (this.flip) { nx = -nx; ny = -ny; nz = -nz; }
+      const l = Math.hypot(nx, ny, nz) || 1; const k = (j * nu + i) * 3;
+      N[k] = nx / l; N[k + 1] = ny / l; N[k + 2] = nz / l;
+    }
+  }
+  update() {
+    this._normals();
+    const { P, N, pos, nor, nGrid, t, nu, nv } = this; const h = t * 0.5;
+    for (let k = 0; k < nGrid; k++) {
+      const a = k * 3, b = (k + nGrid) * 3;
+      pos[a] = P[a] + N[a] * h; pos[a + 1] = P[a + 1] + N[a + 1] * h; pos[a + 2] = P[a + 2] + N[a + 2] * h;
+      pos[b] = P[a] - N[a] * h; pos[b + 1] = P[a + 1] - N[a + 1] * h; pos[b + 2] = P[a + 2] - N[a + 2] * h;
+      nor[a] = N[a]; nor[a + 1] = N[a + 1]; nor[a + 2] = N[a + 2];
+      nor[b] = -N[a]; nor[b + 1] = -N[a + 1]; nor[b + 2] = -N[a + 2];
+    }
+    // 境界帯: 面内の外向き方向を法線に
+    this.bnd.forEach((bd, q) => {
+      const [i, j, side] = bd; const k = (j * nu + i) * 3;
+      let ex, ey, ez;
+      const at = (ii, jj) => (jj * nu + ((ii % nu) + nu) % nu) * 3;
+      if (side === 'v0' || side === 'v1') {
+        const o = at(i, side === 'v0' ? Math.min(1, nv - 1) : nv - 2);
+        ex = P[k] - P[o]; ey = P[k + 1] - P[o + 1]; ez = P[k + 2] - P[o + 2];
+      } else {
+        const o = at(side === 'u0' ? 1 : nu - 2, j);
+        ex = P[k] - P[o]; ey = P[k + 1] - P[o + 1]; ez = P[k + 2] - P[o + 2];
+      }
+      const l = Math.hypot(ex, ey, ez) || 1; ex /= l; ey /= l; ez /= l;
+      const o1 = (nGrid * 2 + q * 2) * 3, o2 = o1 + 3;
+      pos[o1] = pos[k]; pos[o1 + 1] = pos[k + 1]; pos[o1 + 2] = pos[k + 2];
+      const kb = k + nGrid * 3;
+      pos[o2] = pos[kb]; pos[o2 + 1] = pos[kb + 1]; pos[o2 + 2] = pos[kb + 2];
+      nor[o1] = nor[o2] = ex; nor[o1 + 1] = nor[o2 + 1] = ey; nor[o1 + 2] = nor[o2 + 2] = ez;
+    });
+    if (!this._stripReady) this._buildStrips();
+    this.geo.attributes.position.needsUpdate = true; this.geo.attributes.normal.needsUpdate = true;
+    this.geo.computeBoundingSphere();
+  }
+  _buildStrips() {
+    const idx = this.idx.slice(0, this.stripIdxBase); const base = this.nGrid * 2; const pos = this.pos, nor = this.nor;
+    for (const [q, q2] of this.stripPairs) {
+      const a = base + q * 2, b = a + 1, c = base + q2 * 2, d = c + 1;
+      // 向き判定
+      const A = V3(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]), B = V3(pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]), Cc = V3(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
+      const n = B.clone().sub(A).cross(Cc.clone().sub(A));
+      const e = V3(nor[a * 3], nor[a * 3 + 1], nor[a * 3 + 2]);
+      if (n.dot(e) >= 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+    }
+    this.geo.setIndex(idx); this._stripReady = true;
+  }
+}
+
+// 髪の房など：中心線＋楕円断面のチューブ（毎フレーム更新可）
+class Lock {
+  constructor(n, sides = 8) {
+    this.n = n; this.s = sides;
+    this.C = []; this.O = []; for (let i = 0; i < n; i++) { this.C.push(V3()); this.O.push(V3(0, 0, 1)); }
+    this.W = new Float32Array(n); this.T = new Float32Array(n);
+    const cnt = n * sides + 2;
+    this.pos = new Float32Array(cnt * 3); this.nor = new Float32Array(cnt * 3);
+    const uv = new Float32Array(cnt * 2); const idx = [];
+    for (let i = 0; i < n; i++) for (let k = 0; k < sides; k++) { const q = i * sides + k; uv[q * 2] = k / sides; uv[q * 2 + 1] = i / (n - 1); }
+    for (let i = 0; i < n - 1; i++) for (let k = 0; k < sides; k++) {
+      const a = i * sides + k, b = i * sides + (k + 1) % sides, c = a + sides, d = b + sides;
+      idx.push(a, c, b, b, c, d);
+    }
+    const r0 = n * sides, r1 = r0 + 1;
+    for (let k = 0; k < sides; k++) { idx.push(r0, k, (k + 1) % sides); const a = (n - 1) * sides; idx.push(r1, a + (k + 1) % sides, a + k); }
+    uv[r0 * 2 + 1] = 0; uv[r1 * 2 + 1] = 1;
+    this.geo = new THREE.BufferGeometry();
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    this.geo.setIndex(idx);
+    this._t = V3(); this._b = V3(); this._nn = V3();
+  }
+  update() {
+    const { n, s, C, O, W, T, pos, nor } = this; const t = this._t, b = this._b, nn = this._nn;
+    for (let i = 0; i < n; i++) {
+      const p0 = C[Math.max(i - 1, 0)], p1 = C[Math.min(i + 1, n - 1)];
+      t.subVectors(p1, p0).normalize();
+      b.crossVectors(t, O[i]); if (b.lengthSq() < 1e-8) b.set(1, 0, 0); b.normalize();
+      nn.crossVectors(b, t).normalize();
+      const w = W[i], th = T[i];
+      for (let k = 0; k < s; k++) {
+        const a = k / s * TAU; const ca = Math.cos(a), sa = Math.sin(a);
+        const q = (i * s + k) * 3;
+        pos[q] = C[i].x + b.x * ca * w + nn.x * sa * th;
+        pos[q + 1] = C[i].y + b.y * ca * w + nn.y * sa * th;
+        pos[q + 2] = C[i].z + b.z * ca * w + nn.z * sa * th;
+        let nx = b.x * ca / Math.max(w, 1e-4) + nn.x * sa / Math.max(th, 1e-4);
+        let ny = b.y * ca / Math.max(w, 1e-4) + nn.y * sa / Math.max(th, 1e-4);
+        let nz = b.z * ca / Math.max(w, 1e-4) + nn.z * sa / Math.max(th, 1e-4);
+        const l = Math.hypot(nx, ny, nz) || 1; nor[q] = nx / l; nor[q + 1] = ny / l; nor[q + 2] = nz / l;
+      }
+    }
+    const r0 = n * s * 3, r1 = r0 + 3;
+    t.subVectors(C[1], C[0]).normalize();
+    pos[r0] = C[0].x; pos[r0 + 1] = C[0].y; pos[r0 + 2] = C[0].z; nor[r0] = -t.x; nor[r0 + 1] = -t.y; nor[r0 + 2] = -t.z;
+    t.subVectors(C[n - 1], C[n - 2]).normalize();
+    pos[r1] = C[n - 1].x + t.x * 0.002; pos[r1 + 1] = C[n - 1].y + t.y * 0.002; pos[r1 + 2] = C[n - 1].z + t.z * 0.002;
+    nor[r1] = t.x; nor[r1 + 1] = t.y; nor[r1 + 2] = t.z;
+    this.geo.attributes.position.needsUpdate = true; this.geo.attributes.normal.needsUpdate = true;
+    this.geo.computeBoundingSphere();
+  }
+}
+
+// メッシュ＋輪郭線
+function part(parent, geo, mat, o = {}) {
+  const m = new THREE.Mesh(geo, mat);
+  if (o.p) m.position.set(...o.p);
+  if (o.r) m.rotation.set(...o.r);
+  if (o.s !== undefined) { if (Array.isArray(o.s)) m.scale.set(...o.s); else m.scale.setScalar(o.s); }
+  m.castShadow = o.shadow ?? true;
+  m.frustumCulled = o.cull ?? true;
+  parent.add(m);
+  const ol = o.ol ?? 1;
+  if (ol > 0) {
+    const og = o.olGeo || (o.smooth ? smoothOutlineGeo(geo) : geo);
+    const om = new THREE.Mesh(og, outlineMat(o.olc ?? PAL.line, ol));
+    om.castShadow = false; om.frustumCulled = m.frustumCulled; m.add(om);
+  }
+  return m;
+}
+const G = {
+  sphere: (r = 1, w = 24, h = 16) => new THREE.SphereGeometry(r, w, h),
+  box: (x, y, z) => new THREE.BoxGeometry(x, y, z),
+  capsule: (r, l, cs = 6, rs = 12) => new THREE.CapsuleGeometry(r, l, cs, rs),
+  cyl: (rt, rb, h, s = 16, open = false) => new THREE.CylinderGeometry(rt, rb, h, s, 1, open),
+  torus: (r, t, rs = 8, ts = 24, arc = TAU) => new THREE.TorusGeometry(r, t, rs, ts, arc),
+};
+
+// ------------------------------------------------------------------
+//  背景・床・ライト
+// ------------------------------------------------------------------
+{
+  const bg = new THREE.Mesh(new THREE.SphereGeometry(30, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec3 vP; void main(){ float h = normalize(vP).y;
+      vec3 top = vec3(0.985,0.955,0.92), mid = vec3(0.965,0.905,0.84), bot = vec3(0.93,0.85,0.77);
+      vec3 c = h > 0.0 ? mix(mid, top, smoothstep(0.0, 0.5, h)) : mix(mid, bot, smoothstep(0.0, 0.25, -h));
+      gl_FragColor = vec4(c,1.0); }`,
+  }));
+  scene.add(bg);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vP; void main(){ float r = length(vP);
+      vec3 c = mix(vec3(0.975,0.93,0.875), vec3(0.94,0.87,0.80), smoothstep(0.0, 3.0, r));
+      float ring = smoothstep(0.012,0.0,abs(r-0.78)) * 0.55 + smoothstep(0.006,0.0,abs(r-0.84))*0.35;
+      c = mix(c, vec3(0.86,0.66,0.45), ring);
+      float a = 1.0 - smoothstep(3.5, 8.5, r);
+      gl_FragColor = vec4(c, a); }`,
+  }));
+  floor.rotation.x = -Math.PI / 2; floor.renderOrder = -2; scene.add(floor);
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.ShadowMaterial({ color: 0x6a3a20, opacity: 0.22 }));
+  sh.rotation.x = -Math.PI / 2; sh.position.y = 0.001; sh.receiveShadow = true; sh.renderOrder = -1; scene.add(sh);
+  // 接地のぼかし影
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(0.55, 48), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vP; void main(){ float r = length(vP/vec2(1.0,0.8))/0.55; float a = (1.0 - smoothstep(0.0, 1.0, r)); gl_FragColor = vec4(0.42,0.24,0.14, a*a*0.28); }`,
+  }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.002; blob.renderOrder = -1; scene.add(blob);
+}
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.position.set(0.7, 4.0, 1.6); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -1.1, right: 1.1, top: 1.1, bottom: -1.1, near: 0.5, far: 9 });
+sun.shadow.bias = -0.0008; sun.shadow.radius = 5;
+scene.add(sun); scene.add(sun.target);
+
+// ------------------------------------------------------------------
+//  リグ（ボーン階層）
+// ------------------------------------------------------------------
+const root = new THREE.Group(); scene.add(root);
+const bone = (parent, x, y, z) => { const o = new THREE.Group(); o.position.set(x, y, z); parent.add(o); return o; };
+const hips = bone(root, 0, 0.92, 0);
+const spine = bone(hips, 0, 0.10, 0);
+const chest = bone(spine, 0, 0.17, 0);
+const neck = bone(chest, 0, 0.19, -0.008);
+const head = bone(neck, 0, 0.075, 0.008);
+const HC = V3(0, 0.085, 0);          // 頭部中心（head空間）
+const LA1 = 0.25, LA2 = 0.23;        // 上腕・前腕
+const LL1 = 0.39, LL2 = 0.385;       // 大腿・下腿
+
+// 追加マテリアル
+MAT.ivoryD = toonMat(PAL.ivory, { s1: PAL.ivoryS1, s2: PAL.ivoryS2, side: THREE.DoubleSide, rim: 0.1 });
+MAT.blackD = toonMat(PAL.black, { s1: PAL.blackS1, s2: PAL.blackS2, side: THREE.DoubleSide, rim: 0.3, rimC: 0xb08a6a });
+MAT.cuff = toonMat(PAL.ivory, { s1: PAL.ivoryS1, s2: PAL.ivoryS2, pat: 3, band: [0.5, 0], rep: 5, rim: 0.1 });
+MAT.stock = toonMat(0xf8efe6, { s1: 0xe6d3c6, s2: 0xcbb2a6 });
+MAT.boot = toonMat(0xf8eee2, { s1: 0xe6d2c0, s2: 0xc9ad9a, rim: 0.15 });
+MAT.lace = toonMat(0x8a4a26, { s1: 0x6a361a, s2: 0x4d2612 });
+MAT.heel = toonMat(0x6e4028, { s1: 0x55301c, s2: 0x3c2012 });
+
+// ------------------------------------------------------------------
+//  胴体
+// ------------------------------------------------------------------
+// ブラウス上半身（chest空間, 原点=y1.19）
+part(chest, loft([
+  { y: 0.215, rx: 0.03, rz: 0.03 },
+  { y: 0.19, rx: 0.07, rzf: 0.05, rzb: 0.05 },
+  { y: 0.155, rx: 0.122, rzf: 0.072, rzb: 0.068 },
+  { y: 0.1, rx: 0.12, rzf: 0.098, rzb: 0.074 },
+  { y: 0.05, rx: 0.113, rzf: 0.106, rzb: 0.071 },
+  { y: 0.0, rx: 0.098, rzf: 0.088, rzb: 0.067 },
+  { y: -0.06, rx: 0.084, rzf: 0.07, rzb: 0.06 },
+  { y: -0.13, rx: 0.08, rzf: 0.064, rzb: 0.058 },
+], { seg: 36, sub: 4, rf: (th, v) => 1 + 0.012 * Math.sin(th * 14) * sstep(0.3, 0.6, v) }), MAT.ivory, { ol: 1 });
+// 首
+part(neck, G.cyl(0.028, 0.031, 0.12, 16), MAT.skin, { p: [0, 0.05, 0.004], ol: 0.8 });
+
+// コルセット（spine空間, 原点=y1.02）
+const corsetGeo = loft([
+  { y: 0.168, rx: 0.106, rzf: 0.094, rzb: 0.077 },
+  { y: 0.12, rx: 0.096, rzf: 0.083, rzb: 0.071 },
+  { y: 0.07, rx: 0.087, rzf: 0.074, rzb: 0.065 },
+  { y: 0.02, rx: 0.092, rzf: 0.077, rzb: 0.069 },
+  { y: -0.03, rx: 0.106, rzf: 0.087, rzb: 0.08 },
+  { y: -0.058, rx: 0.124, rzf: 0.104, rzb: 0.098 },
+], { seg: 40, sub: 4, yf: (th, v) => Math.pow(v, 3) * (0.032 * Math.exp(-Math.pow(th / 0.22, 2)) - 0.024 * Math.exp(-Math.pow((Math.abs(th) - 0.62) / 0.28, 2))) });
+MAT.corset = trimMat('black', [0, 0, 0.045, 0.06]);
+part(spine, corsetGeo, MAT.corset, { ol: 1.1, olc: 0x1a100c });
+// 金ボタン 2列×3
+for (const yy of [0.062, 0.098, 0.134]) for (const xx of [-0.024, 0.024]) {
+  const zf = 0.074 + (yy - 0.07) * 0.2 + 0.004;
+  part(spine, G.sphere(0.0072, 14, 10), MAT.gold, { p: [xx, yy, zf], s: [1, 1, 0.6], ol: 0.6, olc: 0x5a3810 });
+}
+
+// ------------------------------------------------------------------
+//  腕・手
+// ------------------------------------------------------------------
+const FINGER_SPREAD = [-0.11, -0.03, 0.05, 0.13];
+function makeHand(parent, s) {
+  const g = new THREE.Group(); parent.add(g);
+  part(g, loft([
+    { y: 0.008, rx: 0.008, rz: 0.013 },
+    { y: -0.004, rx: 0.0135, rz: 0.021 },
+    { y: -0.03, rx: 0.0142, rz: 0.029 },
+    { y: -0.06, rx: 0.0118, rz: 0.031 },
+    { y: -0.074, rx: 0.0085, rz: 0.028 },
+    { y: -0.079, rx: 0.003, rz: 0.015 },
+  ], { seg: 20, sub: 3 }), MAT.skin, { ol: 0.7, olc: 0x9a5a48 });
+  const FZ = [0.0205, 0.0068, -0.0068, -0.0195], FL = [0.056, 0.062, 0.057, 0.045];
+  const fingers = [];
+  for (let f = 0; f < 4; f++) {
+    const lens = [FL[f] * 0.45, FL[f] * 0.31, FL[f] * 0.24];
+    let j = bone(g, 0, -0.071, FZ[f]); const js = [];
+    for (let k = 0; k < 3; k++) {
+      const r = 0.0064 - k * 0.0006 - (f === 3 ? 0.0007 : 0);
+      part(j, G.capsule(r, lens[k], 3, 8), MAT.skin, { p: [0, -lens[k] / 2, 0], ol: 0.55, olc: 0x9a5a48 });
+      js.push(j);
+      if (k < 2) j = bone(j, 0, -lens[k], 0);
+    }
+    fingers.push(js);
+  }
+  const tb = bone(g, -s * 0.003, -0.012, 0.02);
+  tb.rotation.set(-0.75, 0, -s * 0.32);
+  const tl = [0.03, 0.025, 0.021]; const thumb = [];
+  let tj = bone(tb, 0, 0, 0);
+  for (let k = 0; k < 3; k++) {
+    part(tj, G.capsule(0.0078 - k * 0.0006, tl[k], 3, 8), MAT.skin, { p: [0, -tl[k] / 2, 0], ol: 0.55, olc: 0x9a5a48 });
+    thumb.push(tj);
+    if (k < 2) tj = bone(tj, 0, -tl[k], 0);
+  }
+  return { g, fingers, thumb, s };
+}
+function setHand(h, P) {
+  const s = h.s;
+  for (let f = 0; f < 4; f++) {
+    for (let k = 0; k < 3; k++) h.fingers[f][k].rotation.z = -s * P.c[f][k];
+    h.fingers[f][0].rotation.x = FINGER_SPREAD[f] * P.sp;
+  }
+  for (let k = 0; k < 3; k++) { h.thumb[k].rotation.x = P.t[k] * 0.8; h.thumb[k].rotation.z = -s * P.t[k] * 0.55; }
+}
+
+function makeArm(s) {
+  const sh = bone(chest, s * 0.155, 0.155, -0.005);
+  const el = bone(sh, 0, -LA1, 0);
+  const wr = bone(el, 0, -LA2, 0);
+  // 上腕のパフスリーブ
+  part(sh, loft([
+    { y: 0.035, rx: 0.02 }, { y: 0.0, rx: 0.046 }, { y: -0.07, rx: 0.05 }, { y: -0.15, rx: 0.057 },
+    { y: -0.22, rx: 0.061 }, { y: -0.255, rx: 0.058 }, { y: -0.275, rx: 0.04 },
+  ], { seg: 28, sub: 4, rf: (th, v) => 1 + 0.05 * Math.sin(th * 9 + 0.5) * Math.sin(Math.PI * v) }), MAT.ivory, { ol: 1 });
+  part(el, G.sphere(0.059, 22, 16), MAT.ivory, { ol: 1 });
+  // 前腕のふくらみ
+  part(el, loft([
+    { y: 0.03, rx: 0.045 }, { y: 0.0, rx: 0.06 }, { y: -0.04, rx: 0.058 }, { y: -0.075, rx: 0.044 }, { y: -0.095, rx: 0.033 }, { y: -0.11, rx: 0.025 },
+  ], { seg: 28, sub: 4, rf: (th, v) => 1 + 0.06 * Math.sin(th * 10) * sstep(0.2, 0.7, v) }), MAT.ivory, { ol: 1 });
+  // 編み上げ袖口
+  part(el, loft([
+    { y: -0.082, rx: 0.031 }, { y: -0.09, rx: 0.033 }, { y: -0.15, rx: 0.033 }, { y: -0.2, rx: 0.035 }, { y: -0.208, rx: 0.031 },
+  ], { seg: 28, sub: 3 }), MAT.cuff, { ol: 1 });
+  // 袖口フリル（アイボリー→黒）
+  part(el, loft([{ y: -0.19, rx: 0.035 }, { y: -0.207, rx: 0.044 }, { y: -0.228, rx: 0.06 }], { seg: 56, sub: 4,
+    rf: (th, v) => 1 + 0.13 * Math.sin(th * 13) * v }), MAT.ivoryD, { ol: 0.8 });
+  part(el, loft([{ y: -0.205, rx: 0.038 }, { y: -0.225, rx: 0.05 }, { y: -0.248, rx: 0.066 }], { seg: 56, sub: 4,
+    rf: (th, v) => 1 + 0.15 * Math.sin(th * 11 + 1.0) * v }), MAT.blackD, { ol: 0.8, olc: 0x1a100c });
+  const hand = makeHand(wr, s);
+  return { s, sh, el, wr, hand };
+}
+const armL = makeArm(1), armR = makeArm(-1);
+
+// ------------------------------------------------------------------
+//  脚・ブーツ
+// ------------------------------------------------------------------
+function makeLeg(s) {
+  const hp = bone(hips, s * 0.085, -0.055, 0);
+  const kn = bone(hp, 0, -LL1, 0);
+  const an = bone(kn, 0, -LL2, 0);
+  part(hp, loft([{ y: 0.03, rx: 0.05 }, { y: 0.0, rx: 0.068 }, { y: -0.2, rx: 0.06 }, { y: -0.39, rx: 0.046 }, { y: -0.41, rx: 0.03 }], { seg: 18 }), MAT.stock, { ol: 0.6, shadow: false });
+  part(kn, G.sphere(0.046, 14, 10), MAT.stock, { ol: 0 , shadow: false });
+  part(kn, loft([{ y: 0.01, rx: 0.044 }, { y: -0.1, rx: 0.046 }, { y: -0.3, rx: 0.035 }, { y: -0.37, rx: 0.031 }], { seg: 18 }), MAT.stock, { ol: 0.6 });
+  // ブーツ（足首原点 y=0.09）
+  const bt = new THREE.Group(); an.add(bt);
+  part(bt, loft([
+    { y: 0.128, rx: 0.047, rzf: 0.05, rzb: 0.048 }, { y: 0.115, rx: 0.044, rzf: 0.047, rzb: 0.045 },
+    { y: 0.06, rx: 0.04, rzf: 0.043, rzb: 0.042 }, { y: 0.0, rx: 0.039, rzf: 0.045, rzb: 0.043 }, { y: -0.035, rx: 0.04, rzf: 0.05, rzb: 0.046 },
+  ], { seg: 28, sub: 3 }), MAT.boot, { ol: 1 });
+  // 足部
+  const fg = G.capsule(0.037, 0.13, 6, 18); fg.rotateX(Math.PI / 2);
+  { const p = fg.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const tz = (z + 0.1) / 0.2;             // 0=かかと 1=つま先
+      if (y > 0) y *= lerp(1.25, 0.62, sstep(0.25, 1.0, tz));
+      else y *= 0.55;
+      x *= lerp(0.92, 1.05, sstep(0.3, 0.8, tz)) * (tz > 0.85 ? lerp(1, 0.8, (tz - 0.85) / 0.15) : 1);
+      p.setXYZ(i, x, y, z);
+    }
+    fg.computeVertexNormals(); }
+  const foot = part(bt, fg, MAT.boot, { p: [0, -0.047, 0.045], r: [0.1, 0, 0], ol: 1 });
+  // ソールとヒール
+  const sole = G.capsule(0.036, 0.13, 4, 16); sole.rotateX(Math.PI / 2);
+  part(bt, sole, MAT.heel, { p: [0, -0.071, 0.048], r: [0.1, 0, 0], s: [1.02, 0.18, 1.0], ol: 0.6, olc: 0x2a1408 });
+  part(bt, G.box(0.05, 0.05, 0.05), MAT.heel, { p: [0, -0.068, -0.028], ol: 0.7, olc: 0x2a1408, smooth: true });
+  // 靴紐（交差）
+  const lc = []; const NY = 7;
+  for (let k = 0; k <= NY; k++) {
+    const t = k / NY; const y = lerp(0.118, -0.03, t);
+    const zf = lerp(0.049, 0.05, t) + 0.003 + (t > 0.85 ? (t - 0.85) * 0.12 : 0);
+    lc.push([y, zf]);
+  }
+  for (let k = 0; k < NY; k++) {
+    for (const sg of [-1, 1]) {
+      const a = V3(sg * 0.013, lc[k][0], lc[k][1]), b = V3(-sg * 0.013, lc[k + 1][0], lc[k + 1][1]);
+      const len = a.distanceTo(b); const m = part(bt, G.cyl(0.0019, 0.0019, len, 6), MAT.lace, { ol: 0, shadow: false });
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(V3(0, 1, 0), b.clone().sub(a).normalize());
+    }
+    for (const sg of [-1, 1]) part(bt, G.torus(0.0028, 0.0011, 6, 10), MAT.gold, { p: [sg * 0.0145, lc[k][0], lc[k][1] - 0.001], ol: 0, shadow: false });
+  }
+  // 上部のリボン結び
+  for (const sg of [-1, 1]) {
+    const lp = part(bt, G.torus(0.009, 0.0022, 6, 14), MAT.lace, { p: [sg * 0.011, 0.128, 0.053], r: [0, 0, sg * 0.4], ol: 0.5 });
+    const tl = part(bt, G.cyl(0.0018, 0.0018, 0.035, 5), MAT.lace, { p: [sg * 0.008, 0.106, 0.055], r: [0, 0, sg * 0.25], ol: 0 });
+  }
+  return { s, hp, kn, an, bt };
+}
+const legL = makeLeg(1), legR = makeLeg(-1);
+
+// ------------------------------------------------------------------
+//  頭部と顔
+// ------------------------------------------------------------------
+function headShape(x, y, z) {
+  let X = x, Y = y, Z = z;
+  if (y < 0.1) {
+    const t = clamp((0.1 - y) / 1.1, 0, 1);
+    X *= 1 - 0.38 * Math.pow(t, 1.5);
+    if (z < 0) Z *= 1 - 0.38 * t;
+    Y = y - 0.1 * t * t;
+    if (z > -0.2) Z += 0.22 * t * t * t * sstep(-0.2, 0.3, z);
+  }
+  if (z < 0 && y > -0.3) Z *= 1.05;
+  return [X * 0.074, Y * 0.094, Z * 0.084];
+}
+const headGeo = new THREE.SphereGeometry(1, 56, 40);
+const _unit = headGeo.attributes.position.array.slice();
+{ const p = headGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const r = headShape(p.getX(i), p.getY(i), p.getZ(i)); p.setXYZ(i, r[0], r[1], r[2]); }
+  headGeo.computeVertexNormals(); }
+const headMesh = part(head, headGeo, MAT.skin, { p: [HC.x, HC.y, HC.z], ol: 1, olc: 0x9a5a48 });
+// 顔マスク（Canvasでコード描画した目・眉・口を貼る）
+const faceCv = document.createElement('canvas'); faceCv.width = faceCv.height = 1024;
+const fctx = faceCv.getContext('2d');
+const faceTex = new THREE.CanvasTexture(faceCv); faceTex.anisotropy = 4; faceTex.premultiplyAlpha = true;
+const FX0 = -0.075, FX1 = 0.075, FY0 = -0.115, FY1 = 0.035;
+{
+  const g = headGeo.clone(); const p = g.attributes.position; const idx = g.index.array; const keep = [];
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) { uv[i * 2] = (p.getX(i) - FX0) / (FX1 - FX0); uv[i * 2 + 1] = (p.getY(i) - FY0) / (FY1 - FY0); }
+  for (let t = 0; t < idx.length; t += 3) {
+    let ok = true;
+    for (let k = 0; k < 3; k++) { const i = idx[t + k]; if (_unit[i * 3 + 2] < 0.25 || _unit[i * 3 + 1] > 0.6) ok = false; }
+    if (ok) keep.push(idx[t], idx[t + 1], idx[t + 2]);
+  }
+  g.setIndex(keep); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const fm = new THREE.ShaderMaterial({
+    uniforms: { map: { value: faceTex } }, transparent: true, depthWrite: false, premultipliedAlpha: true,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; void main(){ vec4 c = texture2D(map, vUv); if(c.a < 0.004) discard; gl_FragColor = c; }`,
+  });
+  const fmesh = new THREE.Mesh(g, fm); fmesh.position.copy(HC); fmesh.renderOrder = 2; head.add(fmesh);
+}
+const bez = (a, b, c, d, t) => { const u = 1 - t; return [u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0], u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1]]; };
+function drawEye(c, s, open, e) {
+  const cx = s * 0.0305, cy = -0.022, W = 0.0145;
+  const P = (ex, ey) => [cx + s * ex, cy + ey];
+  const sq = (1 - e) * 0.3;
+  const Hup = 0.0118 + 0.0035 * e, Hlo = 0.0084 * (1 - sq) + 0.0022 * e;
+  const upY = (k) => lerp(-Hlo * 0.5, Hup * k, open);
+  const I = P(-W, -0.0006), O = P(W + 0.0012, 0.0016 - 0.001 * e);
+  const U1 = P(-W * 0.5, upY(1.0)), U2 = P(W * 0.5, upY(1.06));
+  const D1 = P(-W * 0.35, -Hlo), D2 = P(W * 0.55, -Hlo * 0.92);
+  const upper = () => { c.moveTo(...I); c.bezierCurveTo(...U1, ...U2, ...O); };
+  c.save();
+  c.beginPath(); upper(); c.bezierCurveTo(...D2, ...D1, ...I); c.closePath();
+  c.fillStyle = '#fffaf4'; c.fill(); c.clip();
+  if (open > 0.05) {
+    const ir = 0.0094 * (1 - 0.2 * e), iry = ir * 1.17;
+    const icx = cx + s * 0.0005, icy = cy - 0.0012 + 0.0012 * e;
+    const gr = c.createLinearGradient(0, icy + iry, 0, icy - iry);
+    gr.addColorStop(0, '#5a210b'); gr.addColorStop(0.42, '#b14c18'); gr.addColorStop(0.78, '#eb9238'); gr.addColorStop(1, '#f8c766');
+    c.fillStyle = gr; c.beginPath(); c.ellipse(icx, icy, ir, iry, 0, 0, TAU); c.fill();
+    c.lineWidth = 0.0008; c.strokeStyle = '#4a1808'; c.stroke();
+    c.fillStyle = 'rgba(58,18,6,0.92)'; c.beginPath(); c.ellipse(icx, icy + 0.001, ir * 0.42, iry * 0.48, 0, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(255,214,140,0.85)'; c.lineWidth = 0.0011;
+    c.beginPath(); c.ellipse(icx, icy - iry * 0.18, ir * 0.62, iry * 0.58, 0, Math.PI * 1.18, Math.PI * 1.82); c.stroke();
+    c.strokeStyle = 'rgba(120,60,40,0.3)'; c.lineWidth = 0.0055; c.beginPath(); upper(); c.stroke();
+    c.fillStyle = '#ffffff';
+    c.beginPath(); c.ellipse(icx - s * 0.0033, icy + 0.0043, 0.0028, 0.0023, 0.4 * s, 0, TAU); c.fill();
+    c.beginPath(); c.ellipse(icx + s * 0.0036, icy - 0.0046, 0.0012, 0.0012, 0, 0, TAU); c.fill();
+  }
+  c.restore();
+  // まつ毛ライン（太さ可変）
+  const N = 28, top = [], bot = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N; const p = bez(I, U1, U2, O, t);
+    const p2 = bez(I, U1, U2, O, Math.min(1, t + 0.01)), p1 = bez(I, U1, U2, O, Math.max(0, t - 0.01));
+    let nx = -(p2[1] - p1[1]), ny = (p2[0] - p1[0]); const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l; if (ny < 0) { nx = -nx; ny = -ny; }
+    const th = 0.0006 + 0.0021 * Math.sin(Math.PI * Math.pow(t, 0.75)) + 0.0012 * sstep(0.6, 1, t);
+    top.push([p[0] + nx * th, p[1] + ny * th]); bot.push([p[0] - nx * 0.0003, p[1] - ny * 0.0003]);
+  }
+  c.fillStyle = '#3a1b10'; c.beginPath(); c.moveTo(...top[0]);
+  for (const q of top) c.lineTo(...q);
+  c.lineTo(...P(W + 0.0055, 0.0036 - 0.001 * e)); c.lineTo(...P(W + 0.0042, 0.0006));
+  for (let i = bot.length - 1; i >= 0; i--) c.lineTo(...bot[i]);
+  c.closePath(); c.fill();
+  // 下まつ毛・二重線
+  c.strokeStyle = '#7a3e2a'; c.lineWidth = 0.0007; c.lineCap = 'round';
+  c.beginPath(); let first = true;
+  for (let i = 10; i <= 20; i++) { const t = i / 20; const u = 1 - t; const p = bez(I, D1, D2, O, t); if (first) { c.moveTo(...p); first = false; } else c.lineTo(...p); }
+  c.stroke();
+  if (open > 0.4) {
+    c.strokeStyle = `rgba(175,95,72,${0.55 * open})`; c.lineWidth = 0.0006; c.beginPath(); first = true;
+    for (let i = 7; i <= 19; i++) { const t = i / 20; const p = bez(I, U1, U2, O, t); const y = p[1] + 0.0038 + 0.001 * e; if (first) { c.moveTo(p[0], y); first = false; } else c.lineTo(p[0], y); }
+    c.stroke();
+  }
+  // 眉
+  const by = cy + 0.0175 + 0.0055 * e;
+  c.strokeStyle = '#b0532a'; c.lineWidth = 0.00125;
+  c.beginPath(); c.moveTo(cx - s * 0.0125, by - 0.0012 - 0.001 * e); c.quadraticCurveTo(cx + s * 0.001, by + 0.0032 + 0.0018 * e, cx + s * 0.0145, by - 0.0006); c.stroke();
+}
+function drawFace(open, e) {
+  const c = fctx; const SC = 1024 / 0.15;
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 1024, 1024);
+  c.setTransform(SC, 0, 0, -SC, -FX0 * SC, FY1 * SC);
+  // 頬の赤み
+  for (const s of [-1, 1]) {
+    const g = c.createRadialGradient(s * 0.04, -0.046, 0, s * 0.04, -0.046, 0.014);
+    g.addColorStop(0, 'rgba(255,128,110,0.38)'); g.addColorStop(1, 'rgba(255,128,110,0)');
+    c.fillStyle = g; c.beginPath(); c.ellipse(s * 0.04, -0.046, 0.016, 0.0105, 0, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(228,104,92,0.32)'; c.lineWidth = 0.0006;
+    for (let k = -1; k <= 1; k++) { c.beginPath(); c.moveTo(s * 0.04 + k * 0.0042 + 0.0015, -0.0425); c.lineTo(s * 0.04 + k * 0.0042 - 0.0012, -0.0495); c.stroke(); }
+  }
+  drawEye(c, -1, open, e); drawEye(c, 1, open, e);
+  // 鼻
+  c.strokeStyle = 'rgba(212,132,112,0.85)'; c.lineWidth = 0.0009; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(0.0013, -0.0465); c.lineTo(0.0002, -0.052); c.stroke();
+  // 口
+  const sm = 1 - sstep(0.3, 0.7, e), om = sstep(0.3, 0.7, e);
+  if (sm > 0) {
+    c.globalAlpha = sm; c.strokeStyle = '#8c3a2a'; c.lineWidth = 0.00115;
+    c.beginPath(); c.moveTo(-0.0078, -0.0728); c.bezierCurveTo(-0.004, -0.0772, 0.004, -0.0772, 0.0078, -0.0728); c.stroke();
+    c.lineWidth = 0.0007; c.beginPath(); c.moveTo(-0.0078, -0.0728); c.lineTo(-0.0088, -0.0718); c.moveTo(0.0078, -0.0728); c.lineTo(0.0088, -0.0718); c.stroke();
+    c.globalAlpha = 1;
+  }
+  if (om > 0) {
+    const k = om;
+    c.fillStyle = '#7a2820'; c.beginPath(); c.ellipse(0, -0.0755, 0.0016 + 0.0028 * k, 0.0016 + 0.0042 * k, 0, 0, TAU); c.fill();
+    c.fillStyle = '#d4675c'; c.beginPath(); c.ellipse(0, -0.0755 - 0.0028 * k, 0.0024 * k, 0.0016 * k, 0, 0, TAU); c.fill();
+    c.strokeStyle = '#5a1a14'; c.lineWidth = 0.0007; c.beginPath(); c.ellipse(0, -0.0755, 0.0016 + 0.0028 * k, 0.0016 + 0.0042 * k, 0, 0, TAU); c.stroke();
+  }
+  faceTex.needsUpdate = true;
+}
+drawFace(1, 0);
+
+// ------------------------------------------------------------------
+//  二次運動用のばね（位置の遅れ＋回転の遅れ＋重力方向への戻り）
+// ------------------------------------------------------------------
+const _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _p = V3(), _u = V3(), _f = V3(), _ta = V3(), _tb = V3();
+const WUP = V3(0, 1, 0);
+class Dyn {
+  constructor(obj, k = 50, c = 8, g = 0.5, ak = null, ac = null) {
+    this.obj = obj; this.k = k; this.c = c; this.g = g; this.ak = ak ?? k; this.ac = ac ?? c;
+    this.q = null; this.v = V3(); this.off = V3(); this.w = V3();
+    this.upL = V3(); this.upV = V3(); this.yawL = 0; this.yawV = 0;
+  }
+  update(dt) {
+    const o = this.obj; o.getWorldPosition(_p); o.getWorldQuaternion(_q); _qi.copy(_q).invert();
+    _u.set(0, 1, 0).applyQuaternion(_q); _f.set(0, 0, 1).applyQuaternion(_q);
+    const yaw = Math.atan2(_f.x, _f.z);
+    if (!this.q) { this.q = _p.clone(); this.upL.copy(_u); this.yawL = yaw; }
+    _ta.copy(_u).lerp(WUP, this.g).normalize();
+    const n = Math.max(1, Math.ceil(dt / (1 / 240))), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      _tb.subVectors(_p, this.q).multiplyScalar(this.k).addScaledVector(this.v, -this.c);
+      this.v.addScaledVector(_tb, h); this.q.addScaledVector(this.v, h);
+      _tb.subVectors(_ta, this.upL).multiplyScalar(this.ak).addScaledVector(this.upV, -this.ac);
+      this.upV.addScaledVector(_tb, h); this.upL.addScaledVector(this.upV, h);
+      let dy = yaw - this.yawL; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      this.yawV += (dy * this.ak - this.yawV * this.ac) * h; this.yawL += this.yawV * h;
+    }
+    this.upL.normalize();
+    this.off.subVectors(this.q, _p);
+    if (this.off.length() > 0.15) this.off.setLength(0.15);
+    this.off.applyQuaternion(_qi);
+    let dy = this.yawL - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    this.w.crossVectors(_u, this.upL).addScaledVector(WUP, clamp(dy, -0.6, 0.6)).applyQuaternion(_qi);
+  }
+  // 点pを重みwで変形（pivot基準の回転は一次近似）
+  apply(p, pivot, w, wr = w) {
+    _ta.subVectors(p, pivot); _tb.crossVectors(this.w, _ta);
+    p.addScaledVector(this.off, w).addScaledVector(_tb, wr);
+  }
+}
+const DYN = [];
+const dyn = (...a) => { const d = new Dyn(...a); DYN.push(d); return d; };
+
+// ------------------------------------------------------------------
+//  髪
+// ------------------------------------------------------------------
+const HAIR_OL = 0x7a2c12;
+const CAPR = [0.074 * 1.2, 0.094 * 1.1, 0.084 * 1.15];
+{
+  const g = new THREE.SphereGeometry(1, 56, 40); const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const ux = p.getX(i), uy = p.getY(i), uz = p.getZ(i);
+    let [x, y, z] = headShape(ux, uy, uz);
+    x *= 1.2; y = y * 1.1 + 0.004; z *= 1.15;
+    const face = sstep(0.12, 0.42, uz) * (1 - sstep(0.3, 0.62, uy));
+    const low = 1 - sstep(-0.8, -0.5, uy);
+    const k = 1 - 0.32 * Math.max(face, low * 0.5);
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  g.computeVertexNormals();
+  part(head, g, MAT.hairCap, { p: [HC.x, HC.y, HC.z], ol: 1.1, olc: HAIR_OL });
+}
+function capPoint(az, el, extra = 0) {
+  const ce = Math.cos(el);
+  return V3(ce * Math.sin(az) * (CAPR[0] + extra), Math.sin(el) * (CAPR[1] + extra) + 0.004, ce * Math.cos(az) * (CAPR[2] + extra));
+}
+const HAIR = { head: [], long: [], sheets: [] };
+const dynHead = dyn(head, 70, 9, 0.3);
+// 前髪・顔まわり（head空間）
+const BANGS = [
+  // az, el0, el1, width, sweep, lift
+  [0.03, 1.15, -0.36, 0.016, 0.07, 0.02],
+  [-0.19, 1.22, -0.12, 0.028, -0.1, 0.018],
+  [0.23, 1.22, -0.1, 0.028, 0.12, 0.018],
+  [-0.41, 1.15, -0.22, 0.03, -0.12, 0.018],
+  [0.45, 1.15, -0.18, 0.03, 0.14, 0.018],
+  [-0.64, 1.05, -0.4, 0.028, -0.12, 0.016],
+  [0.67, 1.05, -0.38, 0.028, 0.12, 0.016],
+  [-0.86, 0.95, -0.7, 0.026, -0.08, 0.014],
+  [0.88, 0.95, -0.72, 0.026, 0.08, 0.014],
+  [-0.08, 1.35, 0.12, 0.03, -0.12, 0.012],
+  [0.11, 1.35, 0.14, 0.03, 0.12, 0.012],
+  [-1.08, 0.7, -0.95, 0.024, -0.04, 0.012],
+  [1.1, 0.7, -0.97, 0.024, 0.04, 0.012],
+  [-0.32, 1.3, 0.25, 0.032, -0.2, 0.01],
+  [0.36, 1.3, 0.28, 0.032, 0.2, 0.01],
+];
+for (const [az, e0, e1, w, sw, lift] of BANGS) {
+  const n = 16; const L = new Lock(n, 8); const rest = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const el = lerp(e0, e1, Math.pow(t, 0.9)); const a = az + sw * t + 0.03 * Math.sin(t * 5 + az * 3);
+    const p = capPoint(a, el, 0.004 + lift * Math.pow(t, 1.6)).add(HC);
+    rest.push(p); L.O[i].copy(p).sub(HC).normalize();
+    L.W[i] = w * (0.75 + 0.25 * Math.sin(Math.PI * Math.min(1, t * 1.6))) * (1 - Math.pow(t, 2.2)) + 0.0006;
+    L.T[i] = 0.0062 * (1 - Math.pow(t, 3)) + 0.0006;
+  }
+  part(head, L.geo, MAT.hair, { ol: 0.85, olc: HAIR_OL, cull: false });
+  HAIR.head.push({ L, rest, ph: az * 5.0 });
+}
+
+// 長い髪（chest空間）。頭の動きは根元だけ追従、毛先はばねで遅れる
+const CH_Y = 1.19, HCc = V3(0, 0.35, 0);
+const CURT = [[1.47, 0.1, 0.098], [1.41, 0.15, 0.133], [1.35, 0.225, 0.168], [1.28, 0.255, 0.18], [1.16, 0.268, 0.18], [1.0, 0.268, 0.176], [0.86, 0.272, 0.2], [0.7, 0.28, 0.232]];
+function curtain(y) {
+  if (y >= CURT[0][0]) return [CURT[0][1], CURT[0][2]];
+  for (let i = 0; i < CURT.length - 1; i++) {
+    const a = CURT[i], b = CURT[i + 1];
+    if (y <= a[0] && y >= b[0]) { const t = (a[0] - y) / (a[0] - b[0]); return [lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
+  }
+  const l = CURT[CURT.length - 1]; return [l[1], l[2]];
+}
+const dynHair = [dyn(chest, 34, 5.5, 0.7, 26, 5), dyn(chest, 48, 7, 0.7, 36, 6.5), dyn(chest, 26, 4.6, 0.7, 20, 4.2)];
+const HAIR_PIVOT = V3(0, 0.27, -0.05);
+function addLongLock(pts, o) {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const n = o.n ?? 32; const C = curve.getSpacedPoints(n - 1);
+  const L = new Lock(n, 8); const rest = [], wHead = [], tp = [];
+  const len = curve.getLength();
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1); const p = C[i].clone();
+    // 毛先のカール
+    const cu = sstep(0.8, 1.0, t);
+    if (o.curl) { p.x += o.curl[0] * cu * cu; p.y += 0.022 * cu * cu * cu; p.z += o.curl[1] * cu * cu; }
+    rest.push(p); tp.push(t);
+    const yw = p.y + CH_Y;
+    wHead.push(1 - sstep(1.33, 1.45, yw));
+    if (yw > 1.44) L.O[i].copy(p).sub(HCc).normalize(); else L.O[i].set(p.x, 0, p.z + 0.01).normalize();
+    const wmax = o.w ?? 0.045;
+    L.W[i] = wmax * (0.45 + 0.55 * sstep(0, 0.18, t)) * (1 - Math.pow(t, 3.2)) * (1 + 0.12 * Math.sin(t * 17 + (o.ph || 0))) + 0.0008;
+    L.T[i] = (o.th ?? 0.014) * (0.55 + 0.45 * sstep(0, 0.15, t)) * (1 - Math.pow(t, 2.6)) + 0.0008;
+  }
+  const mesh = part(chest, L.geo, o.mat || MAT.hair, { ol: 1, olc: HAIR_OL, cull: false });
+  const rec = { L, rest, wHead, tp, dyn: o.dyn || dynHair[0], ph: o.ph || 0, flex: o.flex ?? 1, len };
+  HAIR.long.push(rec); return rec;
+}
+// 後ろ髪のカーテン
+function backLock(az, yTip, layer, o = {}) {
+  const pts = [];
+  const el0 = o.el0 ?? 0.95, elN = o.elN ?? -0.35;
+  for (let i = 0; i <= 4; i++) pts.push(capPoint(az, lerp(el0, elN, i / 4), 0.004 + layer * 0.006).add(HCc));
+  const y0 = pts[pts.length - 1].y + CH_Y;
+  const ph = o.ph ?? az * 7.3;
+  const amp = o.amp ?? 0.022;
+  for (let y = y0 - 0.06; y > yTip; y -= 0.03) {
+    const d = y0 - y;
+    const [rx, rz] = curtain(y); const k = 1 + layer * 0.07 + (o.rk || 0);
+    const wave = amp * Math.sin(d * 22 + ph) * sstep(0.02, 0.2, d) * (0.7 + 0.6 * d);
+    const a = az + (o.drift || 0) * sstep(0, 0.35, d) + wave / Math.max(rx, 0.12);
+    const r2 = 1 + 0.085 * Math.sin(d * 11 + ph * 1.7) * sstep(0, 0.25, d);
+    pts.push(V3(Math.sin(a) * rx * k * r2, y - CH_Y, -0.01 + Math.cos(a) * rz * k * r2));
+  }
+  const side = Math.sign(Math.sin(az)) || 1;
+  return addLongLock(pts, Object.assign({ curl: [side * 0.018 * (o.cs ?? 1), -0.012], ph, dyn: dynHair[Math.floor(rnd() * 3)] }, o));
+}
+_seed = 777;
+for (let i = 0; i < 9; i++) { const az = lerp(2.2, 4.08, i / 8); backLock(az, 0.76 + 0.05 * Math.abs(i - 4) / 4 + rnd() * 0.03, 0, { w: 0.056, th: 0.013 }); }
+for (let i = 0; i < 8; i++) { const az = lerp(2.32, 3.96, i / 7); backLock(az, 0.8 + 0.06 * Math.abs(i - 3.5) / 3.5 + rnd() * 0.04, 1, { w: 0.052, th: 0.013, ph: i * 1.9 + 0.5 }); }
+for (const s of [1, -1]) {
+  // 側面（肩の上を通って腕の後ろへ）
+  backLock(s > 0 ? 1.72 : TAU - 1.72, 0.84, 1, { el0: 0.75, elN: -0.25, drift: s * 0.32, w: 0.044, th: 0.015, rk: 0.02, cs: 1.2 });
+  backLock(s > 0 ? 1.95 : TAU - 1.95, 0.8, 0, { el0: 0.85, elN: -0.3, drift: s * 0.3, w: 0.046, th: 0.015, cs: 1.0 });
+  // 前に垂らす房（肩の前）
+  const P = (x, y, z) => V3(s * x, y - CH_Y, z);
+  const hp = (az, el, ex) => capPoint(s * az, el, ex).add(HCc);
+  addLongLock([hp(1.15, 0.55, 0.004), hp(1.3, 0.0, 0.006), hp(1.25, -0.55, 0.012), P(0.118, 1.41, 0.05), P(0.148, 1.33, 0.098), P(0.172, 1.24, 0.118), P(0.182, 1.15, 0.12), P(0.198, 1.06, 0.112), P(0.192, 0.97, 0.118), P(0.205, 0.9, 0.105)],
+    { w: 0.04, th: 0.013, curl: [s * 0.02, 0.01], ph: 1.3 + s, dyn: dynHair[1], n: 34 });
+  addLongLock([hp(1.4, 0.6, 0.004), hp(1.55, 0.0, 0.006), hp(1.5, -0.5, 0.01), P(0.135, 1.405, 0.035), P(0.178, 1.34, 0.105), P(0.208, 1.245, 0.125), P(0.232, 1.13, 0.108), P(0.248, 1.01, 0.09), P(0.262, 0.91, 0.07)],
+    { w: 0.042, th: 0.014, curl: [s * 0.022, 0.006], ph: 2.1 - s, dyn: dynHair[2], n: 34 });
+}
+// 内側の髪の面（房のすき間を埋める）
+const hairSheet = (() => {
+  const nu = 26, nv = 22; const G2 = new SolidGrid(nu, nv, 0.006);
+  const rest = new Float32Array(nu * nv * 3); const wt = new Float32Array(nu * nv); const wh = new Float32Array(nu * nv);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const u = i / (nu - 1), v = j / (nv - 1);
+    const az = lerp(2.05, TAU - 2.05, u);
+    const yb = 0.83 + 0.04 * Math.sin(u * 19) + 0.03 * Math.abs(u - 0.5);
+    const y = lerp(1.47, yb, v);
+    const [rx, rz] = curtain(y);
+    const k = 0.96 + 0.03 * Math.sin(v * 8 + u * 11);
+    const q = (j * nu + i) * 3;
+    rest[q] = Math.sin(az) * rx * k; rest[q + 1] = y - CH_Y; rest[q + 2] = -0.01 + Math.cos(az) * rz * k;
+    wt[j * nu + i] = v; wh[j * nu + i] = 1 - sstep(1.33, 1.45, y);
+  }
+  part(chest, G2.geo, MAT.hairIn, { ol: 0.8, olc: HAIR_OL, cull: false });
+  return { G: G2, rest, wt, wh };
+})();
+
+// ---- 衝突（chest空間のカプセル・箱）とスカート外形 ----
+const COLL = { caps: [0.064, 0.064, 0.06, 0.06, 0.034, 0.034].map(r => ({ a: V3(), b: V3(), r })), boxes: [] };
+const _cd = V3(), _cab = V3(), _ce = V3();
+function pushCaps(p, extra) {
+  for (const c of COLL.caps) {
+    _cab.subVectors(c.b, c.a); const l2 = _cab.lengthSq();
+    let t = l2 > 0 ? _cd.subVectors(p, c.a).dot(_cab) / l2 : 0; t = clamp(t, 0, 1);
+    _cd.copy(c.a).addScaledVector(_cab, t); _cd.subVectors(p, _cd);
+    const L = _cd.length(), r = c.r + extra;
+    if (L < r) { if (L < 1e-6) _cd.set(0, 0, 1); else _cd.multiplyScalar(1 / L); p.addScaledVector(_cd, r - L); }
+  }
+  for (const b of COLL.boxes) {
+    _cd.copy(p).applyMatrix4(b.inv);
+    const ex = b.h.x + extra - Math.abs(_cd.x), ey = b.h.y + extra - Math.abs(_cd.y), ez = b.h.z + extra - Math.abs(_cd.z);
+    if (ex > 0 && ey > 0 && ez > 0) {
+      if (ex < ey && ex < ez) _cd.x += Math.sign(_cd.x || 1) * ex; else if (ey < ez) _cd.y += Math.sign(_cd.y || 1) * ey; else _cd.z += Math.sign(_cd.z || 1) * ez;
+      p.copy(_cd).applyMatrix4(b.m);
+    }
+  }
+}
+const _chInv = new THREE.Matrix4(), _ch2hip = new THREE.Matrix4(), _hip2ch = new THREE.Matrix4();
+const _tipL = V3(0, -0.075, 0);
+function updateColliders() {
+  _chInv.copy(chest.matrixWorld).invert();
+  _hip2ch.copy(_chInv).multiply(hips.matrixWorld); _ch2hip.copy(_hip2ch).invert();
+  [armL, armR].forEach((a, k) => {
+    const c0 = COLL.caps[k], c1 = COLL.caps[2 + k], c2 = COLL.caps[4 + k];
+    a.sh.getWorldPosition(c0.a).applyMatrix4(_chInv);
+    a.el.getWorldPosition(c0.b).applyMatrix4(_chInv); c0.a.lerp(c0.b, 0.25);
+    c1.a.copy(c0.b); a.wr.getWorldPosition(c1.b).applyMatrix4(_chInv);
+    c2.a.copy(c1.b); c2.b.copy(_tipL); a.hand.g.localToWorld(c2.b).applyMatrix4(_chInv);
+  });
+  for (const b of COLL.boxes) { b.m.copy(_chInv).multiply(b.obj.matrixWorld); b.inv.copy(b.m).invert(); }
+}
+// スカート（hips空間, hips原点=y0.92）の基本形
+const SK = { yTop: 1.0, yHem: 0.245, push: 0 };
+function skirtBase(yW) {
+  const v = clamp((SK.yTop - yW) / (SK.yTop - SK.yHem), 0, 1);
+  const e = 1 - Math.pow(1 - v, 1.7);
+  return [lerp(0.096, 0.31, e), lerp(0.082, 0.285, e), v];
+}
+const ellR = (rx, rz, s, c) => 1 / Math.sqrt((s * s) / (rx * rx) + (c * c) / (rz * rz));
+function skirtPush(p) {
+  _ce.copy(p).applyMatrix4(_ch2hip);
+  const yW = _ce.y + 0.92; if (yW > 1.0) return;
+  const [rx, rz] = skirtBase(yW); const h = Math.hypot(_ce.x, _ce.z) || 1e-6;
+  const r = ellR(rx, rz, _ce.x / h, _ce.z / h) * 1.09 + 0.016 + SK.push * sstep(1.0, 0.6, yW);
+  if (h < r) { _ce.x *= r / h; _ce.z *= r / h; p.copy(_ce).applyMatrix4(_hip2ch); }
+}
+
+const _D = new THREE.Matrix4(), _m1 = new THREE.Matrix4(), _hr0 = new THREE.Matrix4(); let _hrInit = false;
+const _hp = V3(), _hq = V3();
+function updateHair(t) {
+  _m1.copy(_chInv).multiply(head.matrixWorld);
+  if (!_hrInit) { _hr0.copy(_m1).invert(); _hrInit = true; }
+  _D.multiplyMatrices(_m1, _hr0);
+  for (const h of HAIR.head) {
+    const n = h.L.n;
+    for (let i = 0; i < n; i++) {
+      const tt = i / (n - 1), w = tt * tt; const p = h.L.C[i].copy(h.rest[i]);
+      dynHead.apply(p, HC, w * 0.35, w * 0.35);
+      p.x += Math.sin(t * 1.7 + h.ph + tt * 2) * 0.0016 * w; p.z += Math.sin(t * 1.3 + h.ph) * 0.001 * w;
+    }
+    h.L.update();
+  }
+  for (const h of HAIR.long) {
+    const n = h.L.n, d = h.dyn;
+    for (let i = 0; i < n; i++) {
+      const tt = h.tp[i]; const p = h.L.C[i].copy(h.rest[i]);
+      if (h.wHead[i] > 0) { _hq.copy(p).applyMatrix4(_D); p.lerp(_hq, h.wHead[i]); }
+      const w = Math.pow(tt, 1.2) * h.flex;
+      d.apply(p, HAIR_PIVOT, w, w);
+      p.x += Math.sin(t * 1.25 + h.ph + tt * 3.0) * 0.008 * w; p.z += Math.sin(t * 0.95 + h.ph * 1.4 + tt * 2.2) * 0.006 * w;
+      if (h.wHead[i] < 0.95) { pushCaps(p, h.L.T[i] + 0.003); skirtPush(p); }
+    }
+    h.L.update();
+  }
+  const S = hairSheet, P = S.G.P, d = dynHair[1];
+  for (let k = 0; k < S.wt.length; k++) {
+    _hp.set(S.rest[k * 3], S.rest[k * 3 + 1], S.rest[k * 3 + 2]);
+    if (S.wh[k] > 0) { _hq.copy(_hp).applyMatrix4(_D); _hp.lerp(_hq, S.wh[k]); }
+    const w = Math.pow(S.wt[k], 1.2);
+    d.apply(_hp, HAIR_PIVOT, w, w);
+    if (S.wt[k] > 0.3) skirtPush(_hp);
+    P[k * 3] = _hp.x; P[k * 3 + 1] = _hp.y; P[k * 3 + 2] = _hp.z;
+  }
+  S.G.update();
+}
+
+// ------------------------------------------------------------------
+//  衣装：首元・ケープ・スカート・ドレープ
+// ------------------------------------------------------------------
+function mergeGeos(list) {
+  const geos = list.map(g => g.index ? g.toNonIndexed() : g);
+  let n = 0; for (const g of geos) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); let o = 0;
+  for (const g of geos) {
+    pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3);
+    if (g.attributes.uv) uv.set(g.attributes.uv.array, o * 2);
+    o += g.attributes.position.count;
+  }
+  const r = new THREE.BufferGeometry();
+  r.setAttribute('position', new THREE.BufferAttribute(pos, 3)); r.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); r.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return r;
+}
+// 花（髪飾り・ブローチ・本の紋章で共用）
+const PETAL = (() => {
+  const s = new THREE.Shape(); s.moveTo(0, 0); s.quadraticCurveTo(0.34, 0.38, 0, 1); s.quadraticCurveTo(-0.34, 0.38, 0, 0);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 1, curveSegments: 6 });
+  g.translate(0, 0, -0.025);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setZ(i, p.getZ(i) + 0.22 * y * y - 0.12 * Math.abs(p.getX(i))); }
+  g.computeVertexNormals(); return g;
+})();
+MAT.petal = toonMat(0xf38a3c, { s1: 0xdc6828, s2: 0xb84e1c, rim: 0.25, rimC: 0xffd8a8, t1: 0.5 });
+MAT.petalIn = toonMat(0xe8702c, { s1: 0xcc5520, s2: 0xa8401a, rim: 0.2 });
+MAT.flowerC = toonMat(0xd9641f, { s1: 0xb84c18, s2: 0x8e3812, rim: 0.2 });
+function makeFlower(parent, R, o = {}) {
+  const g = new THREE.Group(); parent.add(g);
+  const layers = o.layers || [[16, 1.0, 0.22, MAT.petal, 0], [13, 0.78, 0.55, MAT.petal, 0.2], [10, 0.55, 0.95, MAT.petalIn, 0.1]];
+  for (const [cnt, rs, tilt, mat, off] of layers) {
+    const list = [];
+    for (let k = 0; k < cnt; k++) {
+      const m = new THREE.Matrix4().makeRotationZ((k + off) / cnt * TAU)
+        .multiply(new THREE.Matrix4().makeRotationX(tilt * (o.flat ?? 1)))
+        .multiply(new THREE.Matrix4().makeScale(R * rs * 0.42, R * rs, R * rs * 0.6 * (o.flat ?? 1)));
+      list.push(PETAL.clone().applyMatrix4(m));
+    }
+    const mg = mergeGeos(list);
+    part(g, mg, mat, { ol: o.ol ?? 0.5, olc: 0x7a3010, olGeo: smoothOutlineGeo(mg), shadow: o.shadow ?? true });
+  }
+  part(g, G.sphere(R * 0.26, 14, 10), MAT.flowerC, { s: [1, 1, 0.55 * (o.flat ?? 1)], p: [0, 0, R * 0.12 * (o.flat ?? 1)], ol: 0.5, olc: 0x6a2808 });
+  for (let k = 0; k < 9; k++) {
+    const a = k / 9 * TAU;
+    part(g, G.sphere(R * 0.06, 6, 5), MAT.gold, { p: [Math.cos(a) * R * 0.15, Math.sin(a) * R * 0.15, R * 0.2 * (o.flat ?? 1)], ol: 0, shadow: false });
+  }
+  return g;
+}
+// 静的グリッド布
+function staticGrid(parent, nu, nv, th, fn, mat, o = {}) {
+  const S = new SolidGrid(nu, nv, th, o);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const p = fn(i / (nu - 1), j / (nv - 1)); S.P.set([p.x, p.y, p.z], (j * nu + i) * 3); }
+  S.update(); part(parent, S.geo, mat, { ol: o.ol ?? 0.8, olc: o.olc ?? PAL.line }); return S;
+}
+
+// ---- 高い立ち襟（フリル）＋ブローチ ----
+part(neck, G.cyl(0.035, 0.037, 0.07, 24, true), MAT.ivoryD, { p: [0, 0.037, 0.004], ol: 0.8 });
+for (const [y0, y1, r0, r1, n, amp, ph] of [[0.0, 0.03, 0.038, 0.056, 18, 0.12, 0], [0.024, 0.052, 0.037, 0.052, 20, 0.11, 0.7], [0.046, 0.074, 0.036, 0.054, 22, 0.13, 0.3]]) {
+  part(neck, loft([{ y: y1, rx: r0 }, { y: y0, rx: r1 }], {
+    seg: 72, sub: 3,
+    rf: (th, v) => 1 + amp * Math.sin(th * n + ph) * v,
+    yf: (th) => -0.016 * Math.pow(Math.max(Math.cos(th), 0), 2),
+  }), MAT.ivoryD, { p: [0, 0, 0.004], ol: 0.7 });
+}
+makeFlower(neck, 0.03, { flat: 0.8 }).position.set(0, 0.012, 0.056);
+
+// ---- 胸元：フリルのジャボ＋黒いクラバット ----
+function chestFront(yL, x) { // chest空間の前面z
+  const T = [[0.19, 0.05, 0.07], [0.155, 0.072, 0.122], [0.1, 0.098, 0.12], [0.05, 0.106, 0.113], [0.0, 0.088, 0.098], [-0.06, 0.07, 0.084]];
+  let a = T[0], b = T[T.length - 1];
+  for (let i = 0; i < T.length - 1; i++) if (yL <= T[i][0] && yL >= T[i + 1][0]) { a = T[i]; b = T[i + 1]; }
+  const t = clamp((a[0] - yL) / ((a[0] - b[0]) || 1), 0, 1); const rz = lerp(a[1], b[1], t), rx = lerp(a[2], b[2], t);
+  return rz * Math.sqrt(Math.max(0, 1 - (x / rx) * (x / rx)));
+}
+for (const [y0, w, h, f] of [[0.186, 0.075, 0.042, 4.5], [0.16, 0.092, 0.046, 5.5], [0.13, 0.104, 0.05, 6.5], [0.1, 0.112, 0.048, 7.5]]) {
+  staticGrid(chest, 40, 7, 0.0025, (u, v) => {
+    const x = (u - 0.5) * w * (1 + 0.25 * v);
+    const y = y0 - v * h + 0.016 * Math.pow(2 * u - 1, 2) * (1 - 0.3 * v);
+    const z = chestFront(y, x) + 0.007 + v * 0.02 + 0.011 * Math.sin(u * Math.PI * f * 2) * (0.25 + v);
+    return V3(x, y, z);
+  }, MAT.ivoryD, { ol: 0.7 });
+}
+{
+  const s = new THREE.Shape();
+  const P = [[-0.016, 0], [0.016, 0], [0.042, -0.016], [0.036, -0.032], [0.02, -0.052], [0.025, -0.082], [0, -0.1], [-0.025, -0.082], [-0.02, -0.052], [-0.036, -0.032], [-0.042, -0.016]];
+  s.moveTo(...P[0]); for (let i = 1; i < P.length; i++) s.lineTo(...P[i]); s.closePath();
+  const cg = new THREE.ExtrudeGeometry(s, { depth: 0.003, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.0012, bevelSegments: 1 });
+  const cr = new THREE.Group(); chest.add(cr); cr.position.set(0, 0.192, 0.094); cr.rotation.x = -0.5;
+  part(cr, cg, MAT.black, { ol: 0.6, olc: 0x1a100c, olGeo: smoothOutlineGeo(cg) });
+  const gg = new THREE.ExtrudeGeometry(s, { depth: 0.002, bevelEnabled: true, bevelThickness: 0.001, bevelSize: 0.0035, bevelSegments: 1 });
+  part(cr, gg, MAT.gold, { p: [0, 0, -0.0025], ol: 0 });
+  // 結び目の中央飾り
+  part(cr, G.sphere(0.006, 10, 8), MAT.gold, { p: [0, -0.075, 0.006], s: [1, 1.4, 0.5], ol: 0.4 });
+}
+
+// ---- ケープ（金縁） ----
+const CAPE_ROWS = [[0.0, 1.42, 0.054, 0.052, 0.05], [0.15, 1.407, 0.118, 0.086, 0.086], [0.3, 1.386, 0.182, 0.115, 0.118], [0.45, 1.355, 0.222, 0.132, 0.137], [0.7, 1.285, 0.243, 0.148, 0.151], [1.0, 1.195, 0.25, 0.157, 0.161]];
+function capeRow(v) {
+  for (let i = 0; i < CAPE_ROWS.length - 1; i++) {
+    const a = CAPE_ROWS[i], b = CAPE_ROWS[i + 1];
+    if (v <= b[0]) { const t = (v - a[0]) / (b[0] - a[0]); const s = t * t * (3 - 2 * t) * 0.35 + t * 0.65; return [lerp(a[1], b[1], t), lerp(a[2], b[2], s), lerp(a[3], b[3], s), lerp(a[4], b[4], s)]; }
+  }
+  return CAPE_ROWS[CAPE_ROWS.length - 1].slice(1);
+}
+const cape = (() => {
+  const nu = 64, nv = 16; const S = new SolidGrid(nu, nv, 0.0055);
+  const rest = new Float32Array(nu * nv * 3), wv = new Float32Array(nu * nv);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const u = i / (nu - 1), v = j / (nv - 1);
+    const to = lerp(0.2, 0.6, Math.pow(v, 0.8));
+    const th = to + u * (TAU - 2 * to);
+    const [y, rx, rzf, rzb] = capeRow(v);
+    const c = Math.cos(th), s = Math.sin(th);
+    const fold = 1 + 0.045 * Math.sin(th * 9 + 0.4) * Math.pow(v, 1.5);
+    const r = ellR(rx, c >= 0 ? rzf : rzb, s, c) * fold;
+    const yy = y + (j === nv - 1 || v > 0.8 ? 0.026 * Math.pow(c, 2) * sstep(0.8, 1, v) : 0);
+    const q = (j * nu + i) * 3; rest[q] = s * r; rest[q + 1] = yy - CH_Y; rest[q + 2] = -0.004 + c * r;
+    wv[j * nu + i] = v;
+  }
+  part(chest, S.geo, trimMat('ivory', [0.0065, 0.0065, 0, 0.04]), { ol: 1, cull: false });
+  return { S, rest, wv, nu, nv };
+})();
+const dynCape = dyn(chest, 70, 9, 0.45, 50, 7);
+const SH_L = V3(0.155, 0.155, -0.005), SH_R = V3(-0.155, 0.155, -0.005);
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qI = new THREE.Quaternion(), _qs = new THREE.Quaternion(), _cv = V3();
+const CAPE_PIVOT = V3(0, 0.22, 0);
+function updateCape(t) {
+  chest.getWorldQuaternion(_qi); _qi.invert();
+  armL.sh.getWorldQuaternion(_qa).premultiply(_qi);
+  armR.sh.getWorldQuaternion(_qb).premultiply(_qi);
+  const { S, rest, wv } = cape; const P = S.P;
+  for (let k = 0; k < wv.length; k++) {
+    _cv.set(rest[k * 3], rest[k * 3 + 1], rest[k * 3 + 2]); const v = wv[k];
+    const x = _cv.x;
+    const wl = sstep(0.04, 0.2, x) * sstep(0.15, 0.55, v), wr = sstep(0.04, 0.2, -x) * sstep(0.15, 0.55, v);
+    if (wl > 0.001) { _qs.slerpQuaternions(_qI, _qa, wl * 0.92); _cv.sub(SH_L).applyQuaternion(_qs).add(SH_L); }
+    if (wr > 0.001) { _qs.slerpQuaternions(_qI, _qb, wr * 0.92); _cv.sub(SH_R).applyQuaternion(_qs).add(SH_R); }
+    const w = Math.pow(v, 1.5);
+    dynCape.apply(_cv, CAPE_PIVOT, w * 0.5, w * 0.6);
+    _cv.y += Math.sin(t * 1.6 + Math.atan2(_cv.x, _cv.z) * 3) * 0.0018 * w;
+    P[k * 3] = _cv.x; P[k * 3 + 1] = _cv.y; P[k * 3 + 2] = _cv.z;
+  }
+  S.update();
+}
+
+// ---- スカート群（hips空間） ----
+const HY = 0.92;
+const dynSkirt = dyn(hips, 26, 4.4, 0.75, 20, 4);
+const SKIRT_PIVOT = V3(0, 0.07, 0);
+const SKIRTS = [];
+function addSkirt(nu, nv, th, fn, mat, o = {}) {
+  const S = new SolidGrid(nu, nv, th, o);
+  const rest = new Float32Array(nu * nv * 3), wv = new Float32Array(nu * nv), ang = new Float32Array(nu * nv);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const u = o.wrapU ? i / nu : i / (nu - 1), v = j / (nv - 1);
+    const p = fn(u, v); const k = j * nu + i;
+    rest[k * 3] = p.x; rest[k * 3 + 1] = p.y - HY; rest[k * 3 + 2] = p.z;
+    wv[k] = Math.pow(sstep(1.0, 0.22, p.y), 1.25); ang[k] = Math.atan2(p.x, p.z);
+  }
+  part(hips, S.geo, mat, { ol: o.ol ?? 0.9, olc: o.olc ?? PAL.line, cull: false });
+  const rec = { S, rest, wv, ang, flut: o.flut ?? 1 }; SKIRTS.push(rec); return rec;
+}
+const pleat = (th) => Math.sin(th) + 0.22 * Math.sin(2 * th);
+const topT = (v) => lerp(0.9, 1, sstep(0, 0.12, v));
+// 本体（プリーツ＋裾刺繍）
+MAT.skirt = toonMat(PAL.ivory, { s1: PAL.ivoryS1, s2: PAL.ivoryS2, pat: 2, band: [0.865, 0.955], rep: 30, rim: 0.1 });
+addSkirt(132, 26, 0.004, (u, v) => {
+  const th = u * TAU + Math.PI; const y = lerp(SK.yTop, SK.yHem, v);
+  const [rx, rz] = skirtBase(y); const s = Math.sin(th), c = Math.cos(th);
+  const r = ellR(rx, rz, s, c) * topT(v) * (1 + pleat(th * 30) * (0.006 + 0.022 * v));
+  return V3(s * r, y, c * r);
+}, MAT.skirt, { wrapU: true });
+// 裾フリル
+addSkirt(160, 5, 0.003, (u, v) => {
+  const th = u * TAU + Math.PI; const y = lerp(0.262, 0.182, v);
+  const [rx, rz] = skirtBase(SK.yHem); const s = Math.sin(th), c = Math.cos(th);
+  const r = ellR(rx, rz, s, c) * (0.99 + 0.1 * v) * (1 + 0.055 * Math.sin(th * 52) * (0.2 + v));
+  return V3(s * r, y, c * r);
+}, MAT.ivoryD, { wrapU: true, ol: 0.7 });
+// 左右の黒い側布
+MAT.blackPanel = trimMat('black', [0, 0, 0, 0.028]);
+for (const s of [1, -1]) {
+  addSkirt(30, 24, 0.004, (u, v) => {
+    const a = lerp(0.5, 2.68, s > 0 ? u : 1 - u);
+    const th = s * a; const y = lerp(0.99, 0.272, v);
+    const [rx, rz] = skirtBase(y); const sn = Math.sin(th), c = Math.cos(th);
+    const r = ellR(rx, rz, sn, c) * topT(v) * (1 + 0.055 * sstep(0, 0.2, v) + 0.012 * Math.sin(a * 11) * v) + 0.004 * sstep(0, 0.1, v);
+    return V3(sn * r, y, c * r);
+  }, MAT.blackPanel, { olc: 0x1a100c });
+}
+// オーバースカート（金縁・滝のようなカスケード）
+MAT.over = trimMat('ivory', [0.022, 0.022, 0, 0.035]);
+function overEdge(v, back) { return (back ? 0.62 : 0.66) + 0.52 * Math.pow(v, 1.3) + 0.07 * Math.sin(v * Math.PI * 5.5) * v; }
+for (const s of [1, -1]) {
+  addSkirt(40, 28, 0.004, (u, v) => {
+    const uu = s > 0 ? u : 1 - u;
+    const af = overEdge(v, false), ab = Math.PI - overEdge(v, true);
+    const a = lerp(af, ab, uu); const th = s * a;
+    const yh = 0.335 + 0.075 * Math.pow(1 - Math.sin(Math.PI * uu), 1.5);
+    const y = lerp(0.982, yh, v);
+    const [rx, rz] = skirtBase(y); const sn = Math.sin(th), c = Math.cos(th);
+    const ed = Math.max(0, 1 - uu / 0.22, 1 - (1 - uu) / 0.22);
+    const r = ellR(rx, rz, sn, c) * topT(v) * (1 + 0.075 * sstep(0, 0.15, v)) * (1 + 0.05 * (0.5 + 0.5 * Math.sin((a - af) * 12)) * Math.pow(v, 1.2) * (1 + 1.4 * ed)) + 0.002 + 0.008 * sstep(0, 0.1, v);
+    return V3(sn * r, y, c * r);
+  }, MAT.over, { ol: 1 });
+}
+// 橙のドレープ布
+SKIRTS.drape = addSkirt(12, 44, 0.004, (u, v) => {
+  const yb = 0.255 + 0.07 * u;
+  const y = lerp(0.968, yb, v) - 0.012 * Math.sin(u * Math.PI);
+  const zz = Math.abs(((v * 6.5) % 1) - 0.5) * 2; // ジグザグ
+  const th = 0.33 + 0.06 * v + (u - 0.5) * (0.2 + 0.12 * v) + u * 0.07 * zz * sstep(0, 0.15, v);
+  const [rx, rz] = skirtBase(y); const sn = Math.sin(th), c = Math.cos(th);
+  const fold = (0.03 * Math.sin(TAU * (v * 6.5 - u * 0.8)) + 0.012 * Math.sin(u * Math.PI * 3)) * (0.3 + 0.7 * u) * sstep(0, 0.12, v);
+  const r = ellR(rx, rz, sn, c) * topT(v) * (1 + 0.085 * sstep(0, 0.15, v)) + 0.016 + 0.01 * sstep(0, 0.2, v) + fold;
+  return V3(sn * r, y, c * r);
+}, MAT.orange, { ol: 0.9, olc: 0x6a2a10, flut: 1.6 });
+const _sv = V3();
+function updateSkirts(t, walk) {
+  const sL = legL.hp.rotation.x, sR = legR.hp.rotation.x;
+  SK.push = Math.max(0, -sL, -sR) * 0.12 * walk;
+  for (const R of SKIRTS) {
+    const { S, rest, wv, ang } = R; const P = S.P;
+    for (let k = 0; k < wv.length; k++) {
+      _sv.set(rest[k * 3], rest[k * 3 + 1], rest[k * 3 + 2]); const w = wv[k];
+      if (w > 0.0005) {
+        const a = ang[k];
+        // 歩行で前に出た脚側が前へ膨らむ
+        const kick = (-sL * Math.pow(Math.max(0, Math.cos(a - 0.35)), 3) - sR * Math.pow(Math.max(0, Math.cos(a + 0.35)), 3)) * 0.16 * walk
+          + (sL * Math.pow(Math.max(0, -Math.cos(a - 0.3)), 3) + sR * Math.pow(Math.max(0, -Math.cos(a + 0.3)), 3)) * 0.1 * walk;
+        const h = Math.hypot(_sv.x, _sv.z) || 1;
+        const breeze = 0.006 * Math.sin(t * 1.4 + a * 3) * R.flut + 0.004 * Math.sin(t * 2.3 - a * 5);
+        const dr = (kick + breeze) * w;
+        _sv.x += _sv.x / h * dr; _sv.z += _sv.z / h * dr;
+        dynSkirt.apply(_sv, SKIRT_PIVOT, w * 0.9, w);
+      }
+      P[k * 3] = _sv.x; P[k * 3 + 1] = _sv.y; P[k * 3 + 2] = _sv.z;
+    }
+    S.update();
+  }
+}
+
+// ------------------------------------------------------------------
+//  小物：髪飾り・コルセットの鎖/輪/房・本
+// ------------------------------------------------------------------
+// 髪飾り（花＋黒リボン＋アイボリーの房）
+const ORN = { ribbons: [] };
+{
+  const fl = makeFlower(head, 0.034, { ol: 0.6 });
+  const fp = capPoint(0.98, 0.55, 0.014).add(HC); fl.position.copy(fp);
+  fl.quaternion.setFromUnitVectors(V3(0, 0, 1), V3(0.78, 0.3, 0.55).normalize());
+  const og = new THREE.Group(); head.add(og);
+  const bp = capPoint(1.28, 0.2, 0.012).add(HC); og.position.copy(bp);
+  const n = V3(Math.sin(1.28), 0.05, Math.cos(1.28)).normalize(); const up = V3(0, 1, 0);
+  const xa = up.clone().cross(n).normalize(); const ya = n.clone().cross(xa);
+  og.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, ya, n));
+  for (const s of [-1, 1]) {
+    part(og, G.torus(0.017, 0.0065, 8, 18), MAT.black, { p: [s * 0.019, 0.004, 0.004], r: [0.3, s * 0.35, s * 0.3], s: [1.15, 0.62, 0.5], ol: 0.7, olc: 0x140a08 });
+  }
+  part(og, G.sphere(0.0085, 10, 8), MAT.black, { p: [0, 0.002, 0.008], s: [1, 1.1, 0.8], ol: 0.6, olc: 0x140a08 });
+  // ぶら下がるリボン（黒2本・アイボリー3枚）。動的グリッド
+  const defs = [
+    { x: -0.012, w: 0.012, len: 0.085, mat: MAT.blackD, z: 0.002, fold: 0.002, olc: 0x140a08 },
+    { x: 0.013, w: 0.012, len: 0.075, mat: MAT.blackD, z: 0.002, fold: 0.002, olc: 0x140a08 },
+    { x: -0.004, w: 0.03, len: 0.066, mat: MAT.ivoryD, z: 0.008, fold: 0.006 },
+    { x: 0.005, w: 0.028, len: 0.054, mat: MAT.ivoryD, z: 0.012, fold: 0.006 },
+    { x: 0.0, w: 0.024, len: 0.04, mat: MAT.ivoryD, z: 0.016, fold: 0.005 },
+  ];
+  for (const d of defs) {
+    const nu = d.w > 0.02 ? 9 : 3, nv = 9; const S = new SolidGrid(nu, nv, 0.0018);
+    const rest = new Float32Array(nu * nv * 3);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const u = i / (nu - 1), v = j / (nv - 1);
+      let y = -0.004 - v * d.len; const x = d.x + (u - 0.5) * d.w * (1 + 0.35 * v);
+      if (j === nv - 1) y += (nu === 3 ? (i === 1 ? 0.008 : 0) : 0.004 * Math.sin(u * Math.PI * 4));
+      const z = d.z + v * 0.006 + d.fold * Math.sin(u * Math.PI * (nu > 3 ? 6 : 1)) * (0.4 + v);
+      rest.set([x, y, z], (j * nu + i) * 3);
+    }
+    part(og, S.geo, d.mat, { ol: 0.6, olc: d.olc ?? PAL.line, cull: false });
+    ORN.ribbons.push({ S, rest, nu, nv, ph: d.x * 90 });
+  }
+  ORN.g = og;
+}
+const dynOrn = dyn(head, 40, 5, 0.6, 30, 4.5);
+const _ov = V3(), _oq = new THREE.Quaternion();
+function updateOrnament(t) {
+  _oq.copy(ORN.g.quaternion).invert();
+  const off = _ov.copy(dynOrn.off).applyQuaternion(_oq);
+  for (const R of ORN.ribbons) {
+    const P = R.S.P;
+    for (let j = 0; j < R.nv; j++) {
+      const v = j / (R.nv - 1); const w = v * v;
+      const sx = off.x * w * 1.2 + Math.sin(t * 2.1 + R.ph + v * 2) * 0.003 * w;
+      const sz = Math.max(0, off.z * w) + Math.sin(t * 1.7 + R.ph) * 0.0015 * w;
+      for (let i = 0; i < R.nu; i++) {
+        const k = (j * R.nu + i) * 3;
+        P[k] = R.rest[k] + sx; P[k + 1] = R.rest[k + 1] + off.y * w * 0.3; P[k + 2] = R.rest[k + 2] + sz;
+      }
+    }
+    R.S.update();
+  }
+}
+
+// コルセットの金の鎖・輪・房（spine空間, 原点 y1.02）
+function corsetFrontZ(yL, x) {
+  const rzf = yL > 0.07 ? lerp(0.074, 0.083, (yL - 0.07) / 0.05) : lerp(0.074, 0.077, (0.07 - yL) / 0.05);
+  const rx = yL > 0.07 ? lerp(0.087, 0.096, (yL - 0.07) / 0.05) : lerp(0.087, 0.092, (0.07 - yL) / 0.05);
+  return rzf * Math.sqrt(Math.max(0.02, 1 - (x / (rx + 0.004)) * (x / (rx + 0.004))));
+}
+const RING_P = V3(0.07, 0.03, 0);
+{
+  RING_P.z = corsetFrontZ(RING_P.y, RING_P.x) + 0.012;
+  const A = V3(-0.084, 0.05, 0), B = RING_P.clone();
+  const N = 26; const pts = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N; const x = lerp(A.x, B.x - 0.018, t);
+    const y = lerp(A.y, B.y + 0.002, t) - 0.04 * Math.sin(Math.PI * t);
+    pts.push(V3(x, y, corsetFrontZ(y, x) + 0.0055));
+  }
+  for (let i = 0; i < N; i++) {
+    const a = pts[i], b = pts[i + 1]; const tg = b.clone().sub(a).normalize();
+    const out = V3(a.x * 0.4, 0, 1).normalize(); const yy = out.clone().cross(tg).normalize(); const zz = tg.clone().cross(yy);
+    const m = part(spine, G.torus(0.0042, 0.0012, 6, 12), MAT.gold, { s: [1.4, 1, 1], ol: 0, shadow: false });
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(tg, i % 2 ? zz : yy, i % 2 ? yy.clone().negate() : zz));
+  }
+  part(spine, G.torus(0.02, 0.0036, 10, 32), MAT.gold, { p: [RING_P.x, RING_P.y - 0.004, RING_P.z], r: [0.05, 0.35, 0], ol: 0.6, olc: 0x5a3810 });
+  ORN.chainPts = pts;
+}
+// 房（揺れる）
+const tassel = new THREE.Group(); spine.add(tassel); const tasselIn = new THREE.Group(); tassel.add(tasselIn); tasselIn.scale.setScalar(1.45);
+{
+  const tp = ORN.chainPts[17]; tassel.position.set(tp.x, tp.y - 0.002, tp.z + 0.004);
+  part(tasselIn, G.cyl(0.0014, 0.0014, 0.014, 6), MAT.gold, { p: [0, -0.007, 0], ol: 0 });
+  part(tasselIn, G.sphere(0.0065, 12, 10), MAT.gold, { p: [0, -0.016, 0], s: [1, 1.15, 1], ol: 0.5, olc: 0x5a3810 });
+  part(tasselIn, G.cyl(0.0058, 0.0072, 0.012, 14), MAT.gold, { p: [0, -0.027, 0], ol: 0.5, olc: 0x5a3810 });
+  part(tasselIn, G.torus(0.0072, 0.0016, 6, 16), MAT.gold, { p: [0, -0.033, 0], r: [Math.PI / 2, 0, 0], ol: 0 });
+  part(tasselIn, loft([{ y: -0.031, rx: 0.0062 }, { y: -0.05, rx: 0.0095 }, { y: -0.07, rx: 0.0125 }, { y: -0.078, rx: 0.011 }, { y: -0.08, rx: 0.004 }], {
+    seg: 36, sub: 3, rf: (th, v) => 1 + 0.12 * Math.sin(th * 18) * v }), MAT.gold, { ol: 0.6, olc: 0x5a3810 });
+}
+const dynTassel = dyn(spine, 30, 3.2, 0.9, 26, 3);
+
+// ---- 本（黒系の表紙・金縁・橙の花の紋章・橙のしおり紐） ----
+const BOOK = { W: 0.13, H: 0.176, D: 0.034 };
+const book = new THREE.Group();
+MAT.cover = toonMat(0x3c2b26, { s1: 0x2c1f1b, s2: 0x1f1513, rim: 0.4, rimC: 0xa88468 });
+{
+  const { W, H, D } = BOOK; const ct = 0.0045;
+  for (const s of [1, -1]) part(book, G.box(W + 0.004, H + 0.004, ct), MAT.cover, { p: [0.002, 0, s * (D / 2 - ct / 2)], ol: 0.7, olc: 0x120a08, smooth: true });
+  part(book, new THREE.CylinderGeometry(D / 2 + 0.0005, D / 2 + 0.0005, H + 0.004, 16, 1, true, Math.PI, Math.PI), MAT.cover, { p: [-W / 2 + 0.002, 0, 0], ol: 0.7, olc: 0x120a08 });
+  part(book, G.box(W - 0.006, H - 0.006, D - 2 * ct), MAT.pages, { p: [0.002, 0, 0], ol: 0.5, smooth: true });
+  const bar = (w, h, x, y, z) => part(book, G.box(w, h, 0.0012), MAT.gold, { p: [x, y, z], ol: 0, shadow: false });
+  const zf = D / 2 + 0.0004;
+  for (const [iw, ih, th] of [[W - 0.022, H - 0.022, 0.0024], [W - 0.034, H - 0.034, 0.0012]]) {
+    bar(iw, th, 0.002, ih / 2, zf); bar(iw, th, 0.002, -ih / 2, zf); bar(th, ih, 0.002 - iw / 2, 0, zf); bar(th, ih, 0.002 + iw / 2, 0, zf);
+  }
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const cx = 0.002 + sx * ((W - 0.034) / 2 - 0.009), cy = sy * ((H - 0.034) / 2 - 0.009);
+    part(book, G.torus(0.0065, 0.0011, 5, 12, Math.PI * 1.3), MAT.gold, { p: [cx, cy, zf], r: [0, 0, Math.atan2(sy, sx) + Math.PI * 0.35], ol: 0, shadow: false });
+    part(book, G.sphere(0.0018, 6, 5), MAT.gold, { p: [cx + sx * 0.004, cy + sy * 0.004, zf], ol: 0, shadow: false });
+  }
+  for (const sy of [-1, 1]) {
+    part(book, G.sphere(0.003, 8, 6), MAT.gold, { p: [0.002, sy * 0.05, zf], s: [0.7, 1.6, 0.4], ol: 0, shadow: false });
+    part(book, G.torus(0.005, 0.001, 5, 10, Math.PI), MAT.gold, { p: [0.002, sy * 0.043, zf], r: [0, 0, sy > 0 ? Math.PI : 0], ol: 0, shadow: false });
+  }
+  const em = makeFlower(book, 0.027, { flat: 0.35, ol: 0.4, shadow: false }); em.position.set(0.002, 0.002, zf + 0.001);
+  for (const y of [-0.068, -0.058, 0.058, 0.068]) {
+    part(book, G.torus(D / 2 + 0.0012, 0.0011, 5, 16, Math.PI), MAT.gold, { p: [-W / 2 + 0.002, y, 0], r: [Math.PI / 2, 0, Math.PI / 2], ol: 0, shadow: false });
+  }
+  const sf = makeFlower(book, 0.009, { flat: 0.4, ol: 0, shadow: false }); sf.position.set(-W / 2 + 0.002 - D / 2 - 0.0012, 0, 0); sf.rotation.y = -Math.PI / 2;
+}
+// 右手に持たせる（手の座標で配置：本の底を指の付け根に乗せ、指で表紙を押さえる）
+const BOOK_IN_HAND = { p: V3(0.1035, -0.086, -0.035), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 0, -1), V3(1, 0, 0), V3(0, -1, 0))) };
+armR.hand.g.add(book); book.position.copy(BOOK_IN_HAND.p); book.quaternion.copy(BOOK_IN_HAND.q);
+COLL.boxes.push({ obj: book, h: V3(BOOK.W / 2 + 0.004, BOOK.H / 2, BOOK.D / 2 + 0.002), m: new THREE.Matrix4(), inv: new THREE.Matrix4() });
+// しおり紐（ベルレ積分）
+const RIB = { n: 11, seg: 0.0115, p: [], o: [], anchor: V3(-0.03, -BOOK.H / 2 - 0.001, 0.004), init: false };
+for (let i = 0; i < RIB.n; i++) { RIB.p.push(V3()); RIB.o.push(V3()); }
+RIB.S = new SolidGrid(3, RIB.n, 0.0016);
+MAT.ribbon = toonMat(0xf07a2e, { s1: 0xd45a1e, s2: 0xa9421a, side: THREE.DoubleSide, rim: 0.2 });
+part(scene, RIB.S.geo, MAT.ribbon, { ol: 0.6, olc: 0x6a2a10, cull: false });
+const _ra = V3(), _rx = V3(), _rn = V3(), _rl = V3(), _g = V3(0, -9.8, 0);
+function updateRibbon(dt) {
+  book.updateMatrixWorld(true);
+  _ra.copy(RIB.anchor).applyMatrix4(book.matrixWorld);
+  _rx.set(1, 0, 0).transformDirection(book.matrixWorld);
+  if (!RIB.init) { for (let i = 0; i < RIB.n; i++) { RIB.p[i].copy(_ra); RIB.p[i].y -= i * RIB.seg; RIB.o[i].copy(RIB.p[i]); } RIB.init = true; }
+  const h = Math.min(dt, 1 / 30); const sub = 3; const hs = h / sub;
+  for (let s = 0; s < sub; s++) {
+    RIB.p[0].copy(_ra); RIB.o[0].copy(_ra);
+    for (let i = 1; i < RIB.n; i++) {
+      const p = RIB.p[i], o = RIB.o[i];
+      _rl.subVectors(p, o).multiplyScalar(0.985);
+      o.copy(p); p.add(_rl).addScaledVector(_g, hs * hs);
+    }
+    for (let it = 0; it < 6; it++) {
+      for (let i = 1; i < RIB.n; i++) {
+        const a = RIB.p[i - 1], b = RIB.p[i]; _rl.subVectors(b, a); const L = _rl.length() || 1e-6;
+        const k = (L - RIB.seg) / L;
+        if (i === 1) b.addScaledVector(_rl, -k); else { a.addScaledVector(_rl, k * 0.5); b.addScaledVector(_rl, -k * 0.5); }
+      }
+      for (let i = 1; i < RIB.n; i++) {
+        const p = RIB.p[i]; _rn.copy(p); spine.worldToLocal(_rn);
+        if (_rn.y < 0.2 && _rn.y > -0.25) {
+          const rx = 0.118 + Math.max(0, -_rn.y) * 0.25, rz = 0.1 + Math.max(0, -_rn.y) * 0.3;
+          const e = Math.hypot(_rn.x / rx, _rn.z / rz);
+          if (e < 1) { _rn.x /= e; _rn.z /= e; spine.localToWorld(_rn); p.copy(_rn); }
+        }
+      }
+    }
+  }
+  const P = RIB.S.P; const w = 0.0065;
+  for (let i = 0; i < RIB.n; i++) {
+    const c = RIB.p[i];
+    for (let k = 0; k < 3; k++) {
+      const f = k - 1; const yoff = (i === RIB.n - 1 && k === 1) ? 0.009 : 0;
+      const q = (i * 3 + k) * 3;
+      P[q] = c.x + _rx.x * w * f; P[q + 1] = c.y + _rx.y * w * f + yoff; P[q + 2] = c.z + _rx.z * w * f;
+    }
+  }
+  RIB.S.update();
+}
+
+// ------------------------------------------------------------------
+//  2ボーンIK（腕）
+// ------------------------------------------------------------------
+const _iS = V3(), _iE = V3(), _iW = V3(), _iD = V3(), _iP = V3(), _iX = V3(), _iY = V3(), _iZ = V3(), _iM = new THREE.Matrix4(), _iQ = new THREE.Quaternion(), _iPQ = new THREE.Quaternion();
+const _hX = V3(), _hY = V3(), _hZ = V3(), _sg = V3(), _sr = V3();
+function setBoneWorld(b, X, Y, Z) {
+  _iM.makeBasis(X, Y, Z); _iQ.setFromRotationMatrix(_iM);
+  b.parent.getWorldQuaternion(_iPQ); b.quaternion.copy(_iPQ.invert().multiply(_iQ)); b.updateMatrixWorld(true);
+}
+function segBasis(dir, zRef) {
+  _iY.copy(dir).negate().normalize();
+  _iZ.copy(zRef).addScaledVector(_iY, -zRef.dot(_iY));
+  if (_iZ.lengthSq() < 1e-6) { _iZ.set(0, 0, 1).addScaledVector(_iY, -_iY.z); }
+  _iZ.normalize(); _iX.crossVectors(_iY, _iZ);
+}
+function solveArm(arm, T, pole, F, B) {
+  arm.sh.getWorldPosition(_iS);
+  _iD.subVectors(T, _iS); let dist = _iD.length(); _iD.normalize();
+  dist = clamp(dist, 0.06, (LA1 + LA2) * 0.999);
+  const a = (LA1 * LA1 - LA2 * LA2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(LA1 * LA1 - a * a, 0));
+  _iP.copy(pole).addScaledVector(_iD, -pole.dot(_iD)); if (_iP.lengthSq() < 1e-8) _iP.set(0, 0, -1); _iP.normalize();
+  _iE.copy(_iS).addScaledVector(_iD, a).addScaledVector(_iP, h);
+  _iW.copy(_iS).addScaledVector(_iD, dist);
+  _hY.copy(F).negate().normalize();
+  _hX.copy(B).multiplyScalar(arm.s); _hX.addScaledVector(_hY, -_hX.dot(_hY)).normalize();
+  _hZ.crossVectors(_hX, _hY);
+  segBasis(_sg.subVectors(_iE, _iS), _sr.copy(_iP).negate()); setBoneWorld(arm.sh, _iX, _iY, _iZ);
+  segBasis(_sg.subVectors(_iW, _iE), _hZ); setBoneWorld(arm.el, _iX, _iY, _iZ);
+  setBoneWorld(arm.wr, _hX, _hY, _hZ);
+}
+
+// ------------------------------------------------------------------
+//  ポーズ（パラメータ配列をブレンドして滑らかに切替）
+// ------------------------------------------------------------------
+const K = { root: 0, hips: 4, spine: 7, chest: 10, neck: 13, head: 16, legL: 19, legR: 23, shL: 27, shR: 28, aL: 29, aR: 57, eye: 85 };
+const NP = 86;
+const HP = {
+  relax: [0.2, 0.32, 0.22, 0.25, 0.36, 0.24, 0.3, 0.42, 0.26, 0.36, 0.48, 0.28, 0.25, 0.15, 0.1, 0.3],
+  open: [0.03, 0.05, 0.03, 0.02, 0.04, 0.02, 0.03, 0.05, 0.03, 0.05, 0.07, 0.04, -0.15, 0.0, 0.0, 1.0],
+  book: [0.3, 1.45, 0.45, 0.32, 1.42, 0.42, 0.34, 1.36, 0.38, 0.4, 1.3, 0.34, 0.15, 0.2, 0.1, 0.22],
+  flat: [0.1, 0.14, 0.06, 0.08, 0.12, 0.05, 0.1, 0.14, 0.06, 0.12, 0.16, 0.07, 0.18, 0.1, 0.05, 0.12],
+  surp: [0.12, 0.18, 0.1, 0.1, 0.14, 0.08, 0.14, 0.18, 0.1, 0.18, 0.22, 0.12, -0.1, 0.05, 0.0, 1.15],
+};
+const sv = (a, i, x, y, z) => { a[i] = x; a[i + 1] = y; a[i + 2] = z; };
+function armSet(a, i, w, pole, F, B, hand) { sv(a, i, ...w); sv(a, i + 3, ...pole); sv(a, i + 6, ...F); sv(a, i + 9, ...B); a.set(hand, i + 12); }
+// 本を持つ右腕（chest空間）
+const BOOK_A = 0.3;
+function bookArm(a, t, lift = 0, inward = 0) {
+  const br = 0.004 * Math.sin(t * TAU / 4.2);
+  armSet(a, K.aR, [-0.1 + inward, -0.072 + lift + br, 0.122], [-0.3, -1, -0.42], [Math.sin(BOOK_A), 0, Math.cos(BOOK_A)], [0, -1, 0.05], HP.book);
+}
+function baseIdle(a, t) {
+  const sw = Math.sin(t * 0.5), br = Math.sin(t * TAU / 4.2);
+  sv(a, K.root, 0.008 * sw, 0, 0); a[K.root + 3] = 0;
+  sv(a, K.hips, 0, 0.02 * Math.sin(t * 0.5 + 1), 0.022 * sw);
+  sv(a, K.spine, 0.0, 0, -0.012 * sw);
+  sv(a, K.chest, 0.012 * br, 0.02 * Math.sin(t * 0.4), -0.009 * sw);
+  sv(a, K.neck, 0.02, 0, 0);
+  sv(a, K.head, 0.03 + 0.02 * Math.sin(t * 0.37), 0.07 * Math.sin(t * 0.23), 0.055 + 0.02 * Math.sin(t * 0.31));
+  a.set([0, -0.022 * sw, 0.03, -0.02], K.legL); a.set([0, -0.022 * sw, 0.03, -0.02], K.legR);
+  a[K.shL] = a[K.shR] = 0.003 * br;
+}
+const POSEFN = {
+  idle(a, t) {
+    baseIdle(a, t); bookArm(a, t);
+    const s = Math.sin(t * 0.5);
+    armSet(a, K.aL, [0.262 + 0.006 * s, -0.318, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.4, 0, -1], [0.12, -1, 0.06], [1, 0.05, -0.15], HP.relax);
+  },
+  wave(a, t) {
+    baseIdle(a, t); bookArm(a, t, 0.01);
+    const w = t * TAU * 1.5; const s = Math.sin(w);
+    sv(a, K.hips, 0, 0.05, 0.03); sv(a, K.spine, 0, 0.05, -0.03); sv(a, K.chest, 0.01, 0.08, -0.04);
+    sv(a, K.head, 0.02, 0.12, 0.13 + 0.02 * s);
+    armSet(a, K.aL, [0.29 + 0.03 * s, 0.33, 0.1], [1, -0.8, -0.3], [0.1 + 0.35 * s, 1, 0.12], [0.15, 0.0, -1], HP.open);
+  },
+  walk(a, t) {
+    const ph = t * TAU / 1.15; const s = Math.sin(ph), c = Math.cos(ph);
+    const A = 0.3;
+    sv(a, K.root, 0, 0, 0); a[K.root + 3] = 0;
+    sv(a, K.hips, 0.03, 0.07 * s, 0.035 * c);
+    sv(a, K.spine, 0.04, -0.04 * s, -0.02 * c); sv(a, K.chest, 0.02 + 0.01 * Math.sin(ph * 2), -0.03 * s, -0.01 * c);
+    sv(a, K.neck, 0.0, 0.03 * s, 0); sv(a, K.head, 0.02, 0.02 * s, 0.04 * c + 0.04);
+    for (const [k, p] of [[K.legL, ph], [K.legR, ph + Math.PI]]) {
+      const hx = -A * Math.sin(p) - 0.03; const kn = 0.06 + 0.7 * Math.pow(Math.max(0, Math.cos(p)), 1.3);
+      a.set([hx, 0, kn, -(hx + kn) * 0.8 + 0.05 * Math.max(0, -Math.cos(p))], k);
+    }
+    a[K.shL] = a[K.shR] = 0;
+    bookArm(a, t, 0.004 * Math.sin(ph * 2));
+    armSet(a, K.aL, [0.255, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph + Math.PI)], [0.4, 0, -1], [0.1, -1, 0.1 + 0.4 * Math.sin(ph + Math.PI)], [1, 0.05, -0.15], HP.relax);
+  },
+  surprise(a, t, tau) {
+    baseIdle(a, t); bookArm(a, t, 0.02, 0.01);
+    const hop = tau < 0.42 ? Math.sin(Math.PI * tau / 0.42) : 0;
+    const shake = Math.exp(-tau * 3) * Math.sin(tau * 30) * 0.02;
+    a[K.root + 1] = 0.035 * hop; a[K.root + 2] = -0.02 * Math.min(1, tau * 4);
+    sv(a, K.spine, -0.09, 0, 0); sv(a, K.chest, -0.06 + shake, -0.05, 0.02);
+    sv(a, K.neck, -0.05, 0, 0); sv(a, K.head, -0.08, -0.06, -0.05 + shake);
+    a.set([0.12, -0.02, 0.18, -0.12], K.legL); a.set([-0.04, 0.02, 0.05, 0], K.legR);
+    a[K.shL] = 0.018; a[K.shR] = 0.012;
+    armSet(a, K.aL, [0.22, 0.17 + shake, 0.16], [0.8, -1, -0.2], [-0.15, 1, 0.25], [0.3, -0.2, -1], HP.surp);
+  },
+  bow(a, t) {
+    baseIdle(a, t); bookArm(a, t, 0.0, 0.0);
+    sv(a, K.root, 0, 0, -0.025);
+    sv(a, K.hips, 0.06, 0, 0); sv(a, K.spine, 0.2, 0, 0); sv(a, K.chest, 0.15, 0, 0);
+    sv(a, K.neck, 0.08, 0, 0); sv(a, K.head, 0.16, 0, 0.04);
+    a.set([-0.06, -0.01, 0.04, 0], K.legL); a.set([-0.06, 0.01, 0.04, 0], K.legR);
+    // 左手は本の表紙にそっと添える（前フレームの本の位置から）
+    const B = bookInChest; const f = _bf.copy(B.x).multiplyScalar(-0.75).addScaledVector(B.y, -0.65).normalize();
+    const pc = _bp.copy(B.c).addScaledVector(B.z, BOOK.D / 2 + 0.017).addScaledVector(B.x, 0.022).addScaledVector(B.y, -0.012);
+    pc.addScaledVector(f, -0.042);
+    armSet(a, K.aL, [pc.x, pc.y, pc.z], [1, -0.4, -0.5], [f.x, f.y, f.z], [B.z.x, B.z.y, B.z.z], HP.flat);
+    a[K.eye] = 0.88;
+  },
+};
+const _bf = V3(), _bp = V3();
+const bookInChest = { c: V3(-0.056, 0.028, 0.222), x: V3(0.955, 0, -0.296), y: V3(0, 1, 0), z: V3(0.296, 0, 0.955) };
+const POSES = Object.keys(POSEFN);
+const ST = { pose: 'idle', w: {}, since: {}, expr: 0, exprCur: 0, exprAuto: false, blink: 0, blinkT: -1, nextBlink: simTime + 2.5, drawn: [-1, -1] };
+for (const k of POSES) { ST.w[k] = k === 'idle' ? 1 : 0; ST.since[k] = 0; }
+const PP = new Float32Array(NP), TMP = new Float32Array(NP);
+const _w = V3(), _pl = V3(), _F = V3(), _B = V3(), _cq = new THREE.Quaternion();
+function armFrom(arm, i) {
+  _w.set(PP[i], PP[i + 1], PP[i + 2]); chest.localToWorld(_w);
+  chest.getWorldQuaternion(_cq);
+  _pl.set(PP[i + 3], PP[i + 4], PP[i + 5]).normalize().applyQuaternion(_cq);
+  _F.set(PP[i + 6], PP[i + 7], PP[i + 8]).normalize().applyQuaternion(_cq);
+  _B.set(PP[i + 9], PP[i + 10], PP[i + 11]).normalize().applyQuaternion(_cq);
+  solveArm(arm, _w, _pl, _F, _B);
+  const hp = PP.subarray(i + 12, i + 28);
+  setHand(arm.hand, { c: [[hp[0], hp[1], hp[2]], [hp[3], hp[4], hp[5]], [hp[6], hp[7], hp[8]], [hp[9], hp[10], hp[11]]], t: [hp[12], hp[13], hp[14]], sp: hp[15] });
+}
+const legLen = (hx, k) => LL1 * Math.cos(hx) + LL2 * Math.cos(hx + k);
+function applyBody(p) {
+  hips.rotation.set(p[K.hips], p[K.hips + 1], p[K.hips + 2]);
+  spine.rotation.set(p[K.spine], p[K.spine + 1], p[K.spine + 2]);
+  chest.rotation.set(p[K.chest], p[K.chest + 1], p[K.chest + 2]);
+  neck.rotation.set(p[K.neck], p[K.neck + 1], p[K.neck + 2]);
+  head.rotation.set(p[K.head], p[K.head + 1], p[K.head + 2]);
+  for (const [lg, i] of [[legL, K.legL], [legR, K.legR]]) {
+    lg.hp.rotation.set(p[i], 0, p[i + 1] - p[K.hips + 2]); lg.kn.rotation.x = p[i + 2]; lg.an.rotation.x = p[i + 3];
+  }
+  const drop = (LL1 + LL2) - Math.max(legLen(p[K.legL], p[K.legL + 2]), legLen(p[K.legR], p[K.legR + 2]));
+  root.position.set(p[K.root], p[K.root + 1] - drop, p[K.root + 2]);
+  root.rotation.y = p[K.root + 3];
+  armL.sh.position.y = 0.155 + p[K.shL]; armR.sh.position.y = 0.155 + p[K.shR];
+}
+function setPose(name) {
+  if (!POSEFN[name] || ST.pose === name) return;
+  const prev = ST.pose; ST.pose = name; ST.since[name] = simTime;
+  if (name === 'surprise') { ST.exprAuto = ST.expr === 0; setExpr(1, true); }
+  else if (prev === 'surprise' && ST.exprAuto) { setExpr(0, true); }
+  document.querySelectorAll('[data-pose]').forEach(b => b.classList.toggle('on', b.dataset.pose === name));
+}
+function setExpr(v, auto = false) {
+  ST.expr = v; if (!auto) ST.exprAuto = false;
+  document.querySelectorAll('[data-expr]').forEach(b => b.classList.toggle('on', (b.dataset.expr === 'surprise') === (v === 1)));
+}
+document.querySelectorAll('[data-pose]').forEach(b => b.addEventListener('click', () => setPose(b.dataset.pose)));
+document.querySelectorAll('[data-expr]').forEach(b => b.addEventListener('click', () => setExpr(b.dataset.expr === 'surprise' ? 1 : 0)));
+window.addEventListener('keydown', (e) => {
+  const m = { '1': 'idle', '2': 'wave', '3': 'walk', '4': 'surprise', '5': 'bow' }; if (m[e.key]) setPose(m[e.key]);
+  if (e.key === 'q') setExpr(0); if (e.key === 'w') setExpr(1);
+});
+
+const _bm = new THREE.Matrix4();
+function animate(dt, t) {
+  // ポーズの重み（指数補間でクロスフェード）
+  const k = 1 - Math.exp(-dt * 4.2);
+  for (const n of POSES) ST.w[n] += ((n === ST.pose ? 1 : 0) - ST.w[n]) * k;
+  PP.fill(0); let sw = 0;
+  for (const n of POSES) {
+    const w = ST.w[n]; if (w < 0.002) continue;
+    TMP.fill(0); POSEFN[n](TMP, t, t - ST.since[n]);
+    for (let i = 0; i < NP; i++) PP[i] += TMP[i] * w; sw += w;
+  }
+  for (let i = 0; i < NP; i++) PP[i] /= sw;
+  applyBody(PP);
+  root.updateMatrixWorld(true);
+  armFrom(armR, K.aR); armFrom(armL, K.aL);
+  root.updateMatrixWorld(true);
+  // 本の姿勢（chest空間）を記録
+  _bm.copy(chest.matrixWorld).invert().multiply(book.matrixWorld);
+  bookInChest.c.setFromMatrixPosition(_bm); _bm.extractBasis(bookInChest.x, bookInChest.y, bookInChest.z);
+  bookInChest.x.normalize(); bookInChest.y.normalize(); bookInChest.z.normalize();
+  // 二次運動
+  for (const d of DYN) d.update(dt);
+  updateColliders();
+  updateHair(t); updateCape(t); updateSkirts(t, ST.w.walk); updateOrnament(t); updateRibbon(dt);
+  tassel.rotation.set(clamp(-dynTassel.off.z * 14 + dynTassel.w.x, -0.7, 0.7), 0, clamp(dynTassel.off.x * 14 + dynTassel.w.z + 0.03 * Math.sin(t * 1.3), -0.7, 0.7));
+  // 表情とまばたき
+  ST.exprCur += (ST.expr - ST.exprCur) * (1 - Math.exp(-dt * 9));
+  if (ST.blinkT < 0 && t > ST.nextBlink) { ST.blinkT = 0; }
+  if (ST.blinkT >= 0) {
+    ST.blinkT += dt; const d = 0.16; ST.blink = Math.sin(Math.PI * clamp(ST.blinkT / d, 0, 1));
+    if (ST.blinkT > d) { ST.blinkT = -1; ST.blink = 0; ST.nextBlink = t + (rnd() < 0.2 ? 0.25 : 2.2 + rnd() * 3.2) * (ST.expr ? 1.6 : 1); }
+  }
+  const open = clamp((1 - ST.blink) * (1 - PP[K.eye]), 0, 1), e = ST.exprCur;
+  if (Math.abs(open - ST.drawn[0]) > 0.015 || Math.abs(e - ST.drawn[1]) > 0.008) { drawFace(open, e); ST.drawn[0] = open; ST.drawn[1] = e; }
+}
+// URLハッシュでの初期状態（確認用）
+if (HASH.pose && POSEFN[HASH.pose]) { setPose(HASH.pose); for (const n of POSES) ST.w[n] = n === HASH.pose ? 1 : 0; ST.since[HASH.pose] = -10; }
+if (HASH.expr === 'surprise') setExpr(1);
+if (HASH.ui === '0') { document.getElementById('ui').style.display = 'none'; document.getElementById('hint').style.display = 'none'; document.getElementById('title').style.display = 'none'; }
+
+// ------------------------------------------------------------------
+//  カメラ操作（ドラッグ回転・ホイール/ピンチでズーム）
+// ------------------------------------------------------------------
+const CAM0 = { yaw: parseFloat(HASH.yaw ?? 0.32), pitch: parseFloat(HASH.pitch ?? 0.06), dist: parseFloat(HASH.dist ?? 4.0) };
+const orbit = { yaw: CAM0.yaw, pitch: CAM0.pitch, dist: CAM0.dist, ty: CAM0.yaw, tp: CAM0.pitch, td: CAM0.dist, spin: false, ptrs: new Map(), pinch0: 0, d0: 0, lastMove: 0 };
+const camTarget = V3(0, 0.9, 0);
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId); orbit.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add('drag');
+  if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; orbit.pinch0 = Math.hypot(a.x - b.x, a.y - b.y); orbit.d0 = orbit.td; }
+});
+canvas.addEventListener('pointermove', (e) => {
+  const p = orbit.ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (orbit.ptrs.size === 1) { orbit.ty -= dx * 0.008; orbit.tp = clamp(orbit.tp + dy * 0.005, -0.35, 1.25); orbit.lastMove = performance.now(); }
+  else if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); orbit.td = clamp(orbit.d0 * orbit.pinch0 / Math.max(d, 1), 0.9, 7); }
+});
+const endPtr = (e) => { orbit.ptrs.delete(e.pointerId); if (!orbit.ptrs.size) canvas.classList.remove('drag'); };
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); orbit.td = clamp(orbit.td * Math.exp(e.deltaY * 0.0012), 0.9, 7); }, { passive: false });
+canvas.addEventListener('dblclick', () => { orbit.ty = CAM0.yaw; orbit.tp = CAM0.pitch; orbit.td = CAM0.dist; });
+document.getElementById('reset').onclick = () => { orbit.ty = CAM0.yaw + Math.round((orbit.yaw - CAM0.yaw) / TAU) * TAU; orbit.tp = CAM0.pitch; orbit.td = CAM0.dist; };
+const spinBtn = document.getElementById('spin');
+spinBtn.onclick = () => { orbit.spin = !orbit.spin; spinBtn.classList.toggle('on', orbit.spin); };
+function updateCamera(dt) {
+  if (orbit.spin) orbit.ty -= dt * 0.35;
+  const k = 1 - Math.exp(-dt * 10);
+  orbit.yaw = lerp(orbit.yaw, orbit.ty, k); orbit.pitch = lerp(orbit.pitch, orbit.tp, k); orbit.dist = lerp(orbit.dist, orbit.td, k);
+  const z = clamp((orbit.dist - 1.0) / 2.8, 0, 1);
+  camTarget.set(0, lerp(1.42, 0.82, z), 0);
+  const cp = Math.cos(orbit.pitch);
+  camera.position.set(camTarget.x + Math.sin(orbit.yaw) * cp * orbit.dist, camTarget.y + Math.sin(orbit.pitch) * orbit.dist, camTarget.z + Math.cos(orbit.yaw) * cp * orbit.dist);
+  camera.lookAt(camTarget);
+}
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize); resize();
+
+// ------------------------------------------------------------------
+//  メインループ
+// ------------------------------------------------------------------
+const clock = new THREE.Clock();
+function frame() {
+  let dt = Math.min(clock.getDelta(), 1 / 20);
+  if (HASH.dt) dt = parseFloat(HASH.dt);
+  simTime += dt; SH.time.value = simTime;
+  if (typeof animate === 'function') animate(dt, simTime);
+  updateCamera(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+window.addEventListener('error', (e) => { const el = document.getElementById('err'); el.style.display = 'flex'; el.textContent = 'Error: ' + e.message; });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
