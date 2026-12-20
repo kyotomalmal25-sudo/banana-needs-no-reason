@@ -71,6 +71,19 @@ aside button:nth-child(5):before{content:"";position:absolute;left:-5px;top:9px;
  aside{right:7px;gap:0}aside button:nth-child(-n+5){width:29px}
 }
 @media(max-width:305px){header{display:none}}
+/* Six motions and five expressions share a compact responsive control bar. */
+@media(min-width:891px) and (max-width:1499px){
+ nav button{padding-inline:clamp(3px,calc((100vw - 875px)/40),12px);gap:3px;font-size:12px}
+ #hint{display:none}
+}
+@media(min-width:466px) and (max-width:890px){
+ nav{width:max-content;max-width:97vw}
+ nav button{width:min(7.9vw,65px);font-size:10px}
+}
+@media(max-width:465px){
+ nav button:nth-of-type(-n+6){width:16.2%;font-size:9.5px}
+ nav button:nth-of-type(n+7){width:19%;font-size:11px}
+}
 </style>
 </head>
 <body>
@@ -107,6 +120,7 @@ function group(parent,x=0,y=0,z=0){let g=new T.Group();parent.add(g);g.position.
 function pivot(parent,x,y,z){let hinge=group(parent,x,y,z);let g=group(hinge,-x,-y,-z);g.hinge=hinge;return g}
 const root=group(scene), waist=pivot(root,0,540,0),head=pivot(waist,0,238,0);
 const motion={value:new T.Vector4()},bend={value:new T.Vector4()},px={value:1},rootTurn={value:new T.Matrix3()},waistTurn={value:new T.Matrix3()};
+const stance={value:new T.Vector3()}, legRig=[];
 const grip={value:new T.Vector2()},wristA={value:new T.Vector3()},wristB={value:new T.Vector3()};
 const armLeft={value:new T.Matrix3()},armRight={value:new T.Matrix3()};
 
@@ -167,6 +181,21 @@ const vertex=`
  uniform mat3 rootTurn,waistTurn,armLeft,armRight;
  uniform float pix;
  uniform vec2 grip;
+ uniform vec3 stance;
+ uniform vec4 legShape,legTurn;
+ uniform float legSide,legRise;
+ // Smooth centre-line skinning from hip to knee and then to the ankle.
+ vec3 stanceLeg(vec3 p){
+   float y=-p.y;
+   float thigh=smoothstep(565.,920.,y), shin=smoothstep(920.,1328.,y);
+   vec2 offset=mix(legShape.xy*thigh,legShape.zw,shin);
+   float r=legTurn.z*smoothstep(1050.,1328.,y);
+   vec2 v=p.xz-legTurn.xy;
+   vec2 turned=vec2(cos(r)*v.x+sin(r)*v.y,-sin(r)*v.x+cos(r)*v.y);
+   p.xz+=offset+turned-v;
+   p.y+=legRise*smoothstep(570.,1328.,y);
+   return p;
+ }
  uniform vec3 wristA,wristB;
  void main(){
   vec3 q=position;
@@ -203,6 +232,7 @@ const vertex=`
    float upper=1.-smoothstep(558.,744.,y);
    float loops=smoothstep(-136.,-91.,position.z);
    q.z+=outer*upper*loops*mix(-19.,56.+max(0.,-q.z)*.45,fan);
+   q.z-=stance.x*52.*smoothstep(70.,190.,q.x)*smoothstep(260.,390.,y)*(1.-smoothstep(530.,670.,y));
   }else if(f==2.0){ // train
    vec3 pivot=vec3(0.,-540.,0.);
    q=mix(pivot+waistTurn*(q-pivot),q,smoothstep(535.,626.,y));
@@ -214,6 +244,13 @@ const vertex=`
    q.x+=weight*(8.8*sin(flow)+2.7*flutter+bend.x*clamp(q.x/142.,-1.,1.)*11.);
    q.z+=weight*(9.*cos(1.53*t+q.x*.012-y*.005)+4.*flutter);
    q.y+=weight*(3.25*flutter+hem*(3.5+2.9*sin(flow+q.x*.022)));
+   // Move the slit, flounces, lining and all embroidery together.
+   float left=1.-smoothstep(-35.,90.,position.x);
+   float right=smoothstep(0.,160.,position.x);
+   float skirt=smoothstep(610.,1050.,y);
+   q.x+=skirt*(-left*(stance.x*57.+stance.y*10.)+right*(stance.x*14.+stance.y*65.));
+   q.z+=right*smoothstep(640.,1040.,y)*(stance.x*12.+stance.y*32.);
+   q.y+=stance.z*smoothstep(1030.,1450.,y);
   }else if(f==3.0){
    // Delay the distal bones and membrane together, with a shared wrist.
    wing=clamp(wing+bend.w*smoothstep(175.,455.,abs(position.x)),0.,1.);
@@ -263,6 +300,15 @@ const vertex=`
    if(f==10.)joint=armLeft;
    q=mix(q,shoulder+joint*(q-shoulder),detail.w);
    localN=mix(localN,joint*localN,detail.w);
+  }
+  if(legSide!=0. && (length(legShape)+abs(legTurn.z)+abs(legRise)>0.)){
+   // All leg skin and its integral jewelry use the same field; a rigid
+   // shoe transform matches it exactly below the calf.
+   vec3 tx=stanceLeg(q+vec3(1.,0.,0.))-stanceLeg(q);
+   vec3 ty=stanceLeg(q+vec3(0.,1.,0.))-stanceLeg(q);
+   vec3 tz=stanceLeg(q+vec3(0.,0.,1.))-stanceLeg(q);
+   localN=normalize(cross(ty,tz)*localN.x+cross(tz,tx)*localN.y+cross(tx,ty)*localN.z);
+   q=stanceLeg(q);
   }
   vec4 mv=modelViewMatrix*vec4(q,1.);
   vec3 n=normalize(normalMatrix*localN);
@@ -522,7 +568,7 @@ const frag=`
  #endif
  gl_FragColor=vec4(c,1.);
  }`;
-const material=(outline,face=false)=>new T.ShaderMaterial({defines:outline?{INK:1}:face?{FEATURES:1}:{},uniforms:{grip,wristA,wristB,motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight,mood,gaze},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
+const material=(outline,face=false,rig=null)=>new T.ShaderMaterial({defines:outline?{INK:1}:face?{FEATURES:1}:{},uniforms:{stance,legSide:{value:rig?.s||0},legShape:rig?.shape||{value:new T.Vector4()},legTurn:rig?.turn||{value:new T.Vector4()},legRise:rig?.rise||{value:0},grip,wristA,wristB,motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight,mood,gaze},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
 const toon=material(false),outline=material(true);
 function bake(){
  for(let [g,b] of batches){
@@ -541,10 +587,10 @@ function bake(){
   if(g===features){
    faceKeys.forEach((key,j)=>geo.setAttribute(key,new T.Float32BufferAttribute(faceTargets[j],3)))
   }
-  let mesh=new T.Mesh(geo,g===features?material(false,true):toon);mesh.frustumCulled=false;g.add(mesh);
+  let mesh=new T.Mesh(geo,g===features?material(false,true):g.userData.legRig?material(false,false,g.userData.legRig):toon);mesh.frustumCulled=false;g.add(mesh);
   if(b.ed.length){
    const border=new T.BufferGeometry();border.attributes=geo.attributes;border.setIndex(b.ed);
-   mesh=new T.Mesh(border,outline);mesh.frustumCulled=false;g.add(mesh)
+   mesh=new T.Mesh(border,g.userData.legRig?material(true,false,g.userData.legRig):outline);mesh.frustumCulled=false;g.add(mesh)
   }
  }
  batches.clear();faceTargets.forEach(a=>a.length=0)
@@ -1424,6 +1470,9 @@ function leg(s){
  // Keep the last calf ring and loft it directly into the opening of the shoe.
  const foot=group(g,front?-23:21,1377,front?106:-66);
  const turn=foot.rotation.y=front?.032:.122;
+ const rig={s,g,foot,base:foot.position.clone(),yaw:turn,shape:{value:new T.Vector4()},turn:{value:new T.Vector4(foot.position.x,foot.position.z,0,0)},rise:{value:0},
+   from:[0,0,0,0,0],to:[0,0,0,0,0],current:[0,0,0,0,0],age:2,target:0,shadows:[]};
+ legRig.push(rig);g.userData.legRig=rig;
  const [cy,cw,ch,cx,cz]=path.at(-2);
  const cuff=a=>[cx+cw*sin(a),cy,cz+ch*cos(a)];
  // Calf and ankle share a ring, including its normals. Preserve the 65-step leg above it.
@@ -2310,12 +2359,21 @@ function shade(x,z,w,h,alpha){
  let geo=new T.PlaneGeometry(w,h),mat=new T.ShaderMaterial({transparent:true,side:T.DoubleSide,depthWrite:false,uniforms:{amount:{value:alpha}},
  vertexShader:'varying vec2 v;void main(){v=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
  fragmentShader:'varying vec2 v;uniform float amount;void main(){float a=1.-smoothstep(.05,1.,length(v));gl_FragColor=vec4(.29,.196,.43,a*amount);}'});
- let m=new T.Mesh(geo,mat);m.position.set(x,-1504,z);m.rotation.x=-PI/2;scene.add(m)
+ let m=new T.Mesh(geo,mat);m.position.set(x,-1504,z);m.rotation.x=-PI/2;scene.add(m);return m
 }
 shade(0,-95,1570,1730,.14);shade(0,-95,1230,1230,.22);
-for(let s of sides){shade(s*326,-93,462,990,.22);shade(s*26,s<0?189:11,156,360,.46);shade(s*26,s<0?190:10,86,212,.64)}
+for(let s of sides){
+ shade(s*326,-93,462,990,.22);
+ const rig=legRig.find(r=>r.s===s);
+ for(let [w,h,a,z] of [[156,360,.46,s<0?189:11],[86,212,.64,s<0?190:10]]){
+  const shadow=shade(s*26,z,w,h,a);
+  rig.shadows.push({shadow,base:shadow.position.clone(),alpha:a})
+ }
+}
 bake();
 const icons={
+ hip:'M12 2a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 8l-4 5 4 3m5-8 5 4-4 3M9 8l1 7-3 7m6-14-1 7 4 7',
+ relax:'M12 2a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 8l-3 8m8-8 4 8m-7-8-1 7-4 7m7-7 5 7',
  stand:'M12 2c0 7-4 10-9 10 6 0 9 4 9 10 0-6 3-10 9-10-6 0-9-3-9-10Z',
  wave:'M8 12 5 6Q4 3 7 4l4 6-3-7q0-2 2-1l4 7-2-6q1-2 3 0l3 7-1-4q1-2 2 0l2 7c1 9-9 12-14 6l-5-6q0-3 3-1l3 2M2 3l2 2M2 8h1',
  wings:'M11 18C9 9 6 7 2 4c8 1 9 7 9 7M13 18c2-9 5-11 9-14-8 1-9 7-9 7M2 4l2 8q4-2 7 6M22 4l-2 8q-4-2-7 6',
@@ -2344,10 +2402,10 @@ function blendFace(amount){
  for(let i=0;i<faceMix.length;i++)faceMix[i]=mix(faceMix[i],+(emotion===i+1),amount);
  mood.value.set(faceMix[1],faceMix[2],faceMix[3])
 }
-let poses=['待機','手を振る','翼を開く','創作'].map((label,i)=>button('nav',['stand','wave','wings','magic'][i],label,i===2?'翼を開く（驚きのポーズ）':label,()=>{goal=i;emotion=+(i===2);
+let poses=['待機','手を振る','翼を開く','創作','腰に手','リラックス'].map((label,i)=>button('nav',['stand','wave','wings','magic','hip','relax'][i],label,i===2?'翼を開く（驚きのポーズ）':label,()=>{goal=i;emotion=+(i===2);
  if(stopped){
   weights=weights.map((_,j)=>+(j===goal));
-  spread=weights[2];lift=follow=[0,.94,1,.83][goal];blendFace(1)
+  spread=weights[2];lift=follow=[0,.94,1,.83,0,0][goal];blendFace(1)
  }
  select()}));
 $('nav').append(document.createElement('i'));
@@ -2411,7 +2469,7 @@ function setSpin(on){
  if(!on)target.yaw=view.yaw
 }
 function frameZoom(){
- const [height,width]=isHand()?[139,132]:focusMode==='feet'?[289,308]:[440,495];
+ const [height,width]=isHand()?[139,132]:focusMode==='feet'?[302,363]:[440,495];
  return focusMode==='full'?1:viewSize*min(space/height,W/width)
 }
 function resize(){
@@ -2481,8 +2539,9 @@ function camera(dt,open){
  if(isHand()){
   const arm=arms[focusMode==='right'?0:1];
   arm.hand.localToWorld(subject.set(arm.s*3.5,-41,4));
- }else if(focusMode==='feet')subject.set(0,-1406,109);
- else subject.set(0,focusMode==='face'?-192:-755,0);
+ }else if(focusMode==='feet')subject.set((legRig[0].current[2]+legRig[1].current[2])*.5,-1406,109+(legRig[0].current[3]+legRig[1].current[3])*.5);
+ else if(focusMode==='face')subject.set(root.position.x,-192+root.position.y,0);
+ else subject.set(root.position.x*.6,-755,0);
  if(linked)pivotNow.add(subject).sub(oldSubject);
  oldSubject.copy(subject);linked=true;
  pivotNow.lerp(subject,amount);
@@ -2505,14 +2564,72 @@ function camera(dt,open){
  cam.position.set(x,-y,3500).applyQuaternion(cam.quaternion).add(pivotNow);
  cam.updateProjectionMatrix()
 }
-let time=0,last=performance.now(),weights=[1,0,0,0],spread=0,lift=0,follow=0;
+// A new stance consists of knee and ankle offsets plus an outward shoe angle.
+// Original poses retain the original leg geometry and contact points.
+const stancePresets={
+ 4:[[-21,25,-54,20,-.21],[5,18,36,45,.12]],
+ 5:[[-4,10,-36,-10,-.075],[27,44,51,85,.24]]
+};
+function updateStance(hip,relax,dt){
+ const drop=8*hip+11*relax;
+ stance.value.set(hip,relax,drop);
+ root.position.set(22*hip-24*relax,-drop,0);
+ for(let i=0;i<legRig.length;i++){
+  const r=legRig[i],dest=goal>=4?goal:0;
+  if(r.target!==dest){
+   r.from=r.current.slice();r.to=(stancePresets[dest]?.[i]||[0,0,0,0,0]).slice();
+   r.age=0;r.target=dest
+  }
+  r.age=stopped?2:r.age+dt;
+  // Alternating steps instead of sliding both feet sideways together.
+  const blend=cl((r.age-(i===0?.025:.19))/.68),k=sm(blend);
+  r.current=lerp(r.from,r.to,k);
+  const extent=Math.hypot(r.to[2]-r.from[2],r.to[3]-r.from[3]);
+  const lift=stopped?0:Math.sin(PI*blend)**2*min(35,extent*.31);
+  const [kx,kz,ax,az,turn]=r.current;
+  const localX=ax-root.position.x;
+  r.shape.value.set(kx,kz,localX,az);
+  r.turn.value.z=turn;
+  r.rise.value=drop+lift;
+  r.foot.position.set(r.base.x+localX,r.base.y+drop+lift,r.base.z+az);
+  r.foot.rotation.y=r.yaw+turn;
+  for(const {shadow,base,alpha} of r.shadows){
+   shadow.position.set(base.x+ax,-1504,base.z+az);
+   shadow.material.uniforms.amount.value=alpha*(1-.55*cl(lift/35));
+  }
+ }
+}
+// Solve the elbow against a fixed waist target, with a lateral pole.
+// The sleeve, upper-arm cap and wrist all follow the resulting joints.
+const hipQ1=new T.Quaternion(),hipQ2=new T.Quaternion(),hipQ3=new T.Quaternion();
+const hipAxis=new T.Vector3(0,-1,0);
+const hipBasis=new T.Matrix4();
+function poseHipArm(upper,lower,hand,k){
+ const shoulder=upper.position, target=new T.Vector3(101,-455,65);
+ const ray=target.clone().sub(shoulder),distance=ray.length();ray.normalize();
+ const pole=new T.Vector3(1,-.12,-.12);pole.addScaledVector(ray,-pole.dot(ray)).normalize();
+ const along=(163**2-184**2+distance**2)/(2*distance);
+ const elbow=shoulder.clone().addScaledVector(ray,along).addScaledVector(pole,Math.sqrt(max(0,163**2-along**2)));
+ const first=elbow.clone().sub(shoulder).normalize(),second=target.clone().sub(elbow).normalize();
+ hipQ1.setFromUnitVectors(hipAxis,first);
+ hipQ2.setFromUnitVectors(hipAxis,second);
+ const lowerWorld=hipQ2.clone();
+ hipQ2.premultiply(hipQ1.clone().invert());
+ const finger=new T.Vector3(-.43,-.898,-.075).normalize(),Y=finger.clone().negate();
+ const Z=new T.Vector3(-.3,0,-1);Z.addScaledVector(Y,-Z.dot(Y)).normalize();
+ const X=new T.Vector3().crossVectors(Y,Z).normalize();
+ hipQ3.setFromRotationMatrix(hipBasis.makeBasis(X,Y,Z)).premultiply(lowerWorld.invert());
+ upper.quaternion.slerp(hipQ1,k);lower.quaternion.slerp(hipQ2,k);hand.quaternion.slerp(hipQ3,k);
+}
+let time=0,last=performance.now(),weights=[1,0,0,0,0,0],spread=0,lift=0,follow=0;
 function animate(now){
  const dt=cl((now-last)*.001,0,.07);last=now;
  const step=stopped?0:dt;
  time+=step;
  const t=time,breathe=sin(t*1.82);
- for(let j=0;j<4;j++)weights[j]=mix(weights[j],+(goal==j),1-exp(-step*5.8));
- let [idle,wave,shock,create]=weights;
+ for(let j=0;j<weights.length;j++)weights[j]=mix(weights[j],+(goal==j),1-exp(-step*5.8));
+ let [idle,wave,shock,create,hip,relax]=weights;
+ updateStance(hip,relax,step);
  blendFace(1-exp(-step*9.5));
  gaze.value.lerp(gazeTarget,1-exp(-step*13));
  spread=mix(spread,shock,1-exp(-step*5.7));
@@ -2524,9 +2641,9 @@ function animate(now){
  motion.value.set(t,faceMix[0],blink,wingsOpen);
  bend.value.set(spread,follow,sin(2.14*t-2)*follow,.28*(spread-shock));
  waist.hinge.scale.y=1+.008*breathe+.014*shock;
- waist.hinge.rotation.z=.006*sin(1.07*t)+.038*wave-.038*create;
- waist.hinge.rotation.x=.012*cos(t*1.82)-.051*shock;
- head.hinge.rotation.set(.018*sin(1.82*t-.8)+.01-.089*shock,.036*sin(.96*t)-create*.255-.07*wave,.018*sin(1.12*t)+.079*wave+.043*create-.055*shock);
+ waist.hinge.rotation.z=.006*sin(1.07*t)+.038*wave-.038*create-.045*hip+.057*relax;
+ waist.hinge.rotation.x=.012*cos(t*1.82)-.051*shock+.012*hip-.022*relax;
+ head.hinge.rotation.set(.018*sin(1.82*t-.8)+.01-.089*shock,.036*sin(.96*t)-create*.255-.07*wave-.066*hip+.055*relax,.018*sin(1.12*t)+.079*wave+.043*create-.055*shock+.035*hip-.045*relax);
  waist.hinge.updateMatrix();waistTurn.value.setFromMatrix4(waist.hinge.matrix);
  head.hinge.updateMatrix();rootTurn.value.setFromMatrix4(head.hinge.matrix);
  tuft.hinge.rotation.z=.085*sin(t*2.3+.4)+.19*shock;
@@ -2536,23 +2653,25 @@ function animate(now){
  }
  for(let {s,upper,lower,hand} of arms){
   const w=s<0?wave:0,c=s<0?create:0;
-  let z=s*(.231+.016*sin(1.82*t-.5)+.15*shock+.89*w+.70*c);
+  let z=s*(.231+.016*sin(1.82*t-.5)+.15*shock+.89*w+.70*c-.052*relax+(s<0?.042*hip:0));
   upper.rotation.set(-.075-.27*w-.27*c-.17*shock,0,z,'ZXY');
   upper.updateMatrix();
   (s<0?armLeft:armRight).value.setFromMatrix4(upper.matrix);
   lower.rotation.set(-.234-.14*shock-.11*w-.44*c,0,s*(.282+.28*shock+w*(1.54+.084*sin(5.36*t))+c*1.1),'ZXY');
   let beat=t*5.36;
   // Take the short arc when switching directly between creation and wave.
-  const desired=goal===2?.38:s>0?2.72:[2.72,.32,.38,4.44][goal];
+  const desired=goal===2?.38:s>0?2.72:[2.72,.32,.38,4.44,2.72,2.72][goal];
   const cur=hand.userData.roll??2.72,diff=desired-cur;
   const roll=hand.userData.roll=weights[goal]===1?desired:
    cur+Math.atan2(sin(diff),cos(diff))*(1-exp(-step*5.8));
   hand.rotation.set(-.045-.18*shock+.26*w+.07*c,
    -s*(roll+.047*w*sin(beat-.87)),
    s*(.04+w*(.157+.235*sin(beat-.58))-.42*c+.49*shock),'ZXY');
+  if(s>0 && hip>.00001)poseHipArm(upper,lower,hand,hip);
+  upper.updateMatrix();(s<0?armLeft:armRight).value.setFromMatrix4(upper.matrix);
   const carrier=s<0?wristA:wristB;
   carrier.value.set(0,-1,0).applyQuaternion(wristTurn.copy(hand.quaternion).invert());
-  const extend=cl(w*(.954+.046*sin(beat-.92))+.83*shock+.26*c);
+  const extend=cl(w*(.954+.046*sin(beat-.92))+.83*shock+.26*c+(s>0?.16*hip:0));
   if(s<0)grip.value.x=extend;else grip.value.y=extend;
 
  }
