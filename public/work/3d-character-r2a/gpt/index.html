@@ -57,18 +57,18 @@ aside button{width:36px;height:35px;padding:0}
 #gaze-panel button{padding:0;width:35px;height:35px;font:600 18px/1 sans-serif;border-radius:10px}
 #gaze-panel strong{grid-column:1/-1;text-align:center;font-size:11px;font-weight:600;padding:2px 0 5px}
 @media(max-width:690px),(max-height:540px){#gaze-panel{right:12px;top:59px;}}
-aside button:nth-child(-n+5){width:auto;gap:5px;padding:0 10px;font-size:12px}
-aside button:nth-child(5){position:relative;margin-left:6px}
-aside button:nth-child(5):before{content:"";position:absolute;left:-5px;top:9px;pointer-events:none;background:#d7cee5;width:1px;height:17px}
+aside button:nth-child(-n+3){width:auto;gap:5px;padding:0 10px;font-size:12px}
+aside button:nth-child(3){position:relative;margin-left:6px}
+aside button:nth-child(3):before{content:"";position:absolute;left:-5px;top:9px;pointer-events:none;background:#d7cee5;width:1px;height:17px}
 @media(max-width:890px),(max-height:540px){
- aside button:nth-child(-n+5){width:31px;padding:0}
+ aside button:nth-child(-n+3){width:31px;padding:0}
  aside button span{display:none}
- aside button:nth-child(5){margin-left:0}
- aside button:nth-child(5):before{display:none}
+ aside button:nth-child(3){margin-left:0}
+ aside button:nth-child(3):before{display:none}
 }
 @media(max-width:365px){
  header small{display:none}
- aside{right:7px;gap:0}aside button:nth-child(-n+5){width:29px}
+ aside{right:7px;gap:0}aside button:nth-child(-n+3){width:29px}
 }
 @media(max-width:305px){header{display:none}}
 /* Six motions and five expressions share a compact responsive control bar. */
@@ -2383,8 +2383,6 @@ const icons={
  oh:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M8 9h.1m7.8 0h.1M14 15a2 2.5 0 1 1-4 0 2 2.5 0 1 1 4 0',
  focus:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6.6 8l3.6 .6m3.6 0 3.6-.6M8 11h.1m7.8 0h.1M9 16q3-1 6 0',
  worry:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6.5 8.6l3.3-1.7m4.4 0 3.3 1.7M8 11h.1m7.8 0h.1M9 16q3-3 6 0',
- hand:'M6.6 12.9V5.7a1.46 1.46 0 0 1 2.92 0v5.1-7.5a1.45 1.45 0 0 1 2.9 0v7.3-5.9a1.45 1.45 0 0 1 2.9 0v6.7-4.2a1.45 1.45 0 0 1 2.9 0V14c0 4.7-2.4 7.6-6.5 7.6-3.1 0-5-1.8-6.6-4.3l-2.4-4.2c-.9-1.6 1-3 2.2-1.8l1.68 1.6Z',
- foot:'M13 2.5c-.1 4.4.6 6.8 2.6 9.2l4.2 4.5c2 2.1.8 4.4-1.5 4.4h-4.9c-1.9 0-3.5-1.6-4.1-3.2l-1.5-3.2c-.79-1.5-2.1-1.9-3.86-1.9l.8-3.8 1-6M4.2 12.3l.8 8.2M8.7 15.3c2.3-.4 4.9-1.6 6.8-3.8',
  orbit:'M8 5a11 5 0 0 0-6 4.5c0 3 4.6 5.2 10 5.2s10-2.2 10-5.2c0-2.2-2.3-3.6-5-4.35M9 11.5l3.5 3.2-3.5 3.4M12 2v6.6m0 10.6V22',
  face:'M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M16 11a4 4 0 1 1-8 0 4 4 0 1 1 8 0M6 19q6-8 12 0',
  gaze:'M2 12q10-13 20 0-10 13-20 0zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6',
@@ -2424,8 +2422,6 @@ function select(){
 }
 select();
 const faceButton=button('aside','face','<span>顔</span>','顔を拡大',()=>preset(true));
-const handButton=button('aside','hand','<span>手</span>','手を拡大（もう一度押すと左右切替）',()=>preset(focusMode==='right'?'left':'right'));
-const footButton=button('aside','foot','<span>足</span>','足元を拡大',()=>preset('feet'));
 button('aside','reset','<span>全身</span>','全身に戻す',()=>preset(false));
 const orbitButton=button('aside','orbit','<span>自動回転</span>','自動回転',()=>setSpin(!spinning));
 const gazeTarget=new T.Vector2();
@@ -2460,17 +2456,14 @@ let W,H,space,topPad,viewSize,sceneScale,mouse=new Map();
 let view={yaw:0,pitch:.085,x:0,y:0,zoom:1},target={...view};
 let turnFit=0,focusMode='full',spinning=false,phase=0,baseYaw=0,linked=false,fitMode=true;
 const pivotNow=new T.Vector3(0,-755,0),subject=new T.Vector3(),oldSubject=new T.Vector3();
-const isHand=()=>focusMode==='right'||focusMode==='left';
-const closeDetail=()=>isHand()||focusMode==='feet';
 function setSpin(on){
  spinning=on;phase=0;baseYaw=target.yaw;
  orbitButton.setAttribute('aria-pressed',String(on));
- orbitButton.title=on?'自動回転を停止':closeDetail()?'左右に回してプレビュー':'自動回転（360°）';
+ orbitButton.title=on?'自動回転を停止':'自動回転（360°）';
  if(!on)target.yaw=view.yaw
 }
 function frameZoom(){
- const [height,width]=isHand()?[139,132]:focusMode==='feet'?[302,363]:[440,495];
- return focusMode==='full'?1:viewSize*min(space/height,W/width)
+ return focusMode==='full'?1:viewSize*min(space/440,W/495)
 }
 function resize(){
  W=innerWidth;H=innerHeight;
@@ -2481,19 +2474,10 @@ function resize(){
  renderer.setSize(W,H);
  if(fitMode)target.zoom=frameZoom()
 }
-function preset(close){
- const mode=close===true?'face':close===false?'full':close;
- focusMode=mode;fitMode=true;linked=false;setSpin(false);
- const yaw=mode==='feet'?.074:mode==='right'?-.177:mode==='left'?.177:0;
- const pitch=mode==='feet'?.194:isHand()?.139:mode==='face'?.03:.085;
- target={yaw:Math.round((view.yaw-yaw)/tau)*tau+yaw,pitch,x:0,y:0,zoom:frameZoom()};
- faceButton.setAttribute('aria-pressed',String(mode==='face'));
- footButton.setAttribute('aria-pressed',String(mode==='feet'));
- handButton.setAttribute('aria-pressed',String(isHand()));
- const name=mode==='right'?'右手':mode==='left'?'左手':'手';
- handButton.innerHTML=svg('hand')+'<span>'+name+'</span>';
- handButton.title=isHand()?name+'を表示中（クリックで左右切替）':'手を拡大（もう一度押すと左右切替）';
- $('#hint').innerHTML='<span>⤢</span> '+(isHand()?'手のボタンで左右切替':'ドラッグで回転　ホイールで拡大')
+function preset(face){
+ focusMode=face?'face':'full';fitMode=true;linked=false;setSpin(false);
+ target={yaw:Math.round(view.yaw/tau)*tau,pitch:face?.03:.085,x:0,y:0,zoom:frameZoom()};
+ faceButton.setAttribute('aria-pressed',String(face))
 }
 function zoomAt(cx,cy,k){
  fitMode=false;
@@ -2531,16 +2515,10 @@ addEventListener('resize',resize);resize();preset(false);
 function camera(dt,open){
  if(spinning&&!stopped){
   phase+=dt;
-  // Keep the detail sweep in front of the skirt and the loose hair.
-  if(closeDetail())target.yaw=baseYaw+(isHand()?.435:.215)*sin(phase*.71);
-  else target.yaw=baseYaw+phase*tau/15
+  target.yaw=baseYaw+phase*tau/15
  }
  const amount=1-exp(-dt*(mouse.size?29:11));
- if(isHand()){
-  const arm=arms[focusMode==='right'?0:1];
-  arm.hand.localToWorld(subject.set(arm.s*3.5,-41,4));
- }else if(focusMode==='feet')subject.set((legRig[0].current[2]+legRig[1].current[2])*.5,-1406,109+(legRig[0].current[3]+legRig[1].current[3])*.5);
- else if(focusMode==='face')subject.set(root.position.x,-192+root.position.y,0);
+ if(focusMode==='face')subject.set(root.position.x,-192+root.position.y,0);
  else subject.set(root.position.x*.6,-755,0);
  if(linked)pivotNow.add(subject).sub(oldSubject);
  oldSubject.copy(subject);linked=true;
