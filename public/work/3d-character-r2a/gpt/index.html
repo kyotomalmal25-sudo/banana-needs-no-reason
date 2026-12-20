@@ -58,7 +58,7 @@ nav{display:grid;gap:6px;padding:8px 10px;border-radius:20px;width:max-content;m
 .control-row+.control-row{border-top:1px solid #d9d0e788;padding-top:6px}
 .control-title{font-size:10px;font-weight:700;letter-spacing:.055em;color:#827496;width:61px;padding-left:4px;flex:0 0 61px;white-space:nowrap}
 .control-list{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;flex:1;min-width:0}
-.expression-row .control-list{grid-template-columns:repeat(7,minmax(0,1fr))}
+.expression-row .control-list{grid-template-columns:repeat(6,minmax(0,1fr))}
 nav button{height:34px;border-radius:12px;padding:0 10px;font-size:12px;gap:5px;font-weight:600}
 nav button svg{width:17px;height:17px;flex-shrink:0}
 #hint{display:none}
@@ -2503,7 +2503,7 @@ const expressions=[];
 for(const [i,label,icon,ref] of [
  [0,'通常','smile','穏やか'],[2,'微笑み','wink','片目を閉じる'],
  [1,'驚き','oh'],[3,'真剣','focus'],[4,'困り顔','worry','少し困る'],
- [5,'怒り','angry','眉を寄せて歯を食いしばる'],[6,'照れ','shy','頬を染める']
+ [6,'照れ','shy','頬を染める']
 ]){
  expressions[i]=button(expressionList,icon,label,'表情・'+label+(ref?'（'+ref+'）':''),()=>{
   emotion=i;if(stopped)blendFace(1);select()
