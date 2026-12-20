@@ -57,6 +57,20 @@ aside button{width:36px;height:35px;padding:0}
 #gaze-panel button{padding:0;width:35px;height:35px;font:600 18px/1 sans-serif;border-radius:10px}
 #gaze-panel strong{grid-column:1/-1;text-align:center;font-size:11px;font-weight:600;padding:2px 0 5px}
 @media(max-width:690px),(max-height:540px){#gaze-panel{right:12px;top:59px;}}
+aside button:nth-child(-n+5){width:auto;gap:5px;padding:0 10px;font-size:12px}
+aside button:nth-child(5){position:relative;margin-left:6px}
+aside button:nth-child(5):before{content:"";position:absolute;left:-5px;top:9px;pointer-events:none;background:#d7cee5;width:1px;height:17px}
+@media(max-width:890px),(max-height:540px){
+ aside button:nth-child(-n+5){width:31px;padding:0}
+ aside button span{display:none}
+ aside button:nth-child(5){margin-left:0}
+ aside button:nth-child(5):before{display:none}
+}
+@media(max-width:365px){
+ header small{display:none}
+ aside{right:7px;gap:0}aside button:nth-child(-n+5){width:29px}
+}
+@media(max-width:305px){header{display:none}}
 </style>
 </head>
 <body>
@@ -93,6 +107,7 @@ function group(parent,x=0,y=0,z=0){let g=new T.Group();parent.add(g);g.position.
 function pivot(parent,x,y,z){let hinge=group(parent,x,y,z);let g=group(hinge,-x,-y,-z);g.hinge=hinge;return g}
 const root=group(scene), waist=pivot(root,0,540,0),head=pivot(waist,0,238,0);
 const motion={value:new T.Vector4()},bend={value:new T.Vector4()},px={value:1},rootTurn={value:new T.Matrix3()},waistTurn={value:new T.Matrix3()};
+const grip={value:new T.Vector2()},wristA={value:new T.Vector3()},wristB={value:new T.Vector3()};
 const armLeft={value:new T.Matrix3()},armRight={value:new T.Matrix3()};
 
 // All construction coordinates use x across, y down and z toward the viewer.
@@ -151,6 +166,8 @@ const vertex=`
  uniform vec4 motion,bend;
  uniform mat3 rootTurn,waistTurn,armLeft,armRight;
  uniform float pix;
+ uniform vec2 grip;
+ uniform vec3 wristA,wristB;
  void main(){
   vec3 q=position;
   float t=motion.x, s=motion.y, blink=motion.z, wing=motion.w;
@@ -224,7 +241,19 @@ const vertex=`
   }
   #endif
   float wt=f==3.?wing:(f==4.?bend.y:0.);
+  if(f==14.||f==15.){
+    wt=f==14.?grip.x:grip.y;
+    q+=delta*wt;
+  }
   vec3 localN=mix(normal,extendedNormal,wt);
+  if((f==14.||f==15.) && y<12.){
+   // Align just the proximal rings with the axis of the forearm.
+   vec3 axis=f==14.?wristA:wristB;
+   vec3 turn=vec3(-axis.z,0.,axis.x);
+   float ease=1.-smoothstep(-6.,12.,y);
+   q+=ease*cross(turn,q+cross(turn,q)/(1.-axis.y));
+   localN+=ease*cross(turn,localN+cross(turn,localN)/(1.-axis.y));
+  }
   if(f==1.) localN=mix(rootTurn*normal,normal,smoothstep(220.,435.,y));
   if(f==2.) localN=mix(waistTurn*normal,normal,smoothstep(535.,626.,y));
   // Bind the shoulder cap gradually, reaching the rigid arm above the cuff.
@@ -251,6 +280,7 @@ const vertex=`
   #endif
  }`;
 const frag=`
+ uniform float pix;
  varying vec3 N,C,P;
  varying vec4 D;
  uniform vec4 motion;
@@ -392,6 +422,57 @@ const frag=`
   }
   if(mode==1. && D.z<.5 && D.w>.35 && D.w<.75)
    c=mix(c,C*mix(vec3(.91,.82,.85),vec3(1.),smoothstep(-.42,.38,l)),.7);
+  if(D.z>15.5){
+   float vel=.76*smoothstep(-.67,.88,l)+.24*smoothstep(-.08,.18,l);
+   c=C*mix(vec3(.77,.728,.887),vec3(1.,.998,1.),vel);
+   c+=vec3(.063,.055,.052)*smoothstep(.89,1.,h)+.039*rim;
+  }
+  if(D.z>13.5&&D.z<15.5){
+   float t=D.w;
+   vec2 p=vec2(P.x*(D.z<14.5?-1.:1.),P.y);
+   float edge=1.-smoothstep(.035,.44,abs(n.z));
+   float dorsal=smoothstep(.24,.64,C.z);
+   float ventral=smoothstep(.25,.75,-C.z);
+   float skinLight=.62*smoothstep(-.63,.60,l)+.38*smoothstep(.015,.31,l);
+   float warm=.1*smoothstep(.01,.14,t)+.20*smoothstep(.67,1.,t);
+   warm+=.133*exp(-pow(abs((t-.395)*10.),2.))+.082*exp(-pow(abs((t-.691)*16.),2.));
+   float root=exp(-pow(abs((p.y-43.)*.16),2.));
+   warm+=smoothstep(7.,16.,p.y)*(.12*root+.082*smoothstep(10.,19.,abs(p.x)));
+   vec3 flesh=mix(vec3(1.,.944,.916),vec3(1.,.713,.71),warm);
+   c=flesh*mix(vec3(.894,.722,.758),vec3(1.,1.,1.),skinLight);
+   c+=vec3(.038,.035,.035)*rim-vec3(.018,.064,.063)*edge;
+   vec3 forearm=vec3(1.,.9333,.91)*mix(mix(vec3(.89,.67,.71),vec3(.99,.875,.88),b),vec3(1.),smoothstep(.08,.21,l))*(.962+.044*l)+.08*vec3(.91,.86,1.)*rim;
+   c=mix(forearm,c,smoothstep(-5.,12.,p.y));
+   // Two light creases trace the palm and the underside of each joint.
+   float k=exp(-pow(abs((t-.405)*113.),2.))+.69*exp(-pow(abs((t-.68)*125.),2.));
+   if(p.x>18.8 && p.y<65. && P.z>2.)k=exp(-pow(abs((t-.59)*96.),2.));
+   float lines=ventral*k*(1.-smoothstep(.11,.79,abs(C.x)));
+   float crease=abs(p.y-35.+.014*p.x*p.x+.073*p.x);
+   float life=abs(p.x-2.8-.019*(p.y-23.)*(p.y-23.));
+   float fine=(1.-smoothstep(.02,.43,crease))*(1.-smoothstep(5.,14.,abs(p.x+4.5)));
+   fine+=(1.-smoothstep(.03,.49,life))*(1.-smoothstep(4.,12.,abs(p.y-22.)));
+   lines+=fine*smoothstep(2.,6.,P.z);
+   c-=vec3(.048,.131,.111)*lines;
+   // Curved opal nail, in coordinates attached to the distal joint.
+   if(C.y<3.1&&dorsal>.001){
+    float u=C.x,v=C.y;
+    float y=(v-1.248)/.968,x=u*(1.397-.12*y+.046*y*y);
+    float nr=pow(pow(abs(x),2.62)+pow(abs(y),2.62),.38168);
+    float aa=clamp(pix*.31,.019,.18);
+    float nail=dorsal*(1.-smoothstep(1.-aa*.5,1.+aa*.5,nr));
+    vec3 polish=mix(c,vec3(1.,.803,.844),.43+.31*smoothstep(-.7,.76,y));
+    float lip=1.-smoothstep(.47,.54,v+.15*x*x);
+    float moon=smoothstep(.635,.75,y-.32*x*x);
+    polish=mix(polish,vec3(1.,.973,.967),lip*.93+moon*.47);
+    float highlight=exp(-pow(abs((x+.37)*6.3),2.)-pow(abs((y-.10)*2.5),2.));
+    float glint=exp(-pow(abs((x-.24)*11.),2.)-pow(abs((y+.29)*10.),2.));
+    polish+=vec3(.059,.202,.189)*(highlight+glint*.84+.44*pow(max(h,0.),32.));
+    float border=smoothstep(.775,1.,nr);
+    polish-=vec3(.053,.112,.104)*border*(1.-lip*.68);
+    c=mix(c,polish,nail);
+    c-=vec3(.074,.133,.121)*dorsal*(1.-smoothstep(.018,.107+aa,abs(nr-1.)));
+   }
+  }
   if(mode==4.)c=C;
   #ifdef FEATURES
   if(mode==4. && D.z==7. && P.y>231.5 && P.y<235.5){
@@ -441,7 +522,7 @@ const frag=`
  #endif
  gl_FragColor=vec4(c,1.);
  }`;
-const material=(outline,face=false)=>new T.ShaderMaterial({defines:outline?{INK:1}:face?{FEATURES:1}:{},uniforms:{motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight,mood,gaze},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
+const material=(outline,face=false)=>new T.ShaderMaterial({defines:outline?{INK:1}:face?{FEATURES:1}:{},uniforms:{grip,wristA,wristB,motion,bend,pix:px,rootTurn,waistTurn,armLeft,armRight,mood,gaze},side:outline?T.BackSide:T.DoubleSide,vertexShader:vertex,fragmentShader:frag});
 const toon=material(false),outline=material(true);
 function bake(){
  for(let [g,b] of batches){
@@ -450,7 +531,7 @@ function bake(){
   geo.setIndex(b.ix);geo.computeVertexNormals();
   // Interpolate the normal along with the unfolding membrane and curled scales.
   let endNormal=geo.attributes.normal;
-  if(g===wings || g===tail){
+  if(g===wings || g===tail || g.userData.fingers){
    let end=new T.BufferGeometry(),p=new Float32Array(b.p.length);
    for(let j=0;j<p.length;j++)p[j]=b.p[j]+b.d[j];
    end.setAttribute('position',new T.BufferAttribute(p,3));end.setIndex(geo.index);
@@ -1340,7 +1421,27 @@ for(let s of sides){
 function leg(s){
  const g=group(root),front=s<0;
  const path=front?[[571,43,53,-49,10],[650,54,64,-61,26],[763,48,54,-71,52],[868,38,42,-63,80],[920,34,36,-56,91],[961,33,35,-56,84],[1035,38,43,-59,75],[1125,32,33,-54,73],[1235,21,24,-41,90],[1328,20,23,-32,100],[1388,22,24,-23,106]]:[[570,45,56,49,-4],[664,54,66,58,-19],[765,48,57,56,-39],[914,34,40,46,-56],[972,34,37,41,-64],[1040,37,41,34,-80],[1135,29,33,29,-88],[1254,20,24,25,-81],[1340,20,23,23,-72],[1388,22,24,21,-66]];
- lathe(g,path,(u,v,p)=>tint(skin,0xedb5bb,.48*bell((p[1]-918)/36)+.67*sm((781-p[1])/150)),1,1.3,40,65);
+ // Keep the last calf ring and loft it directly into the opening of the shoe.
+ const foot=group(g,front?-23:21,1377,front?106:-66);
+ const turn=foot.rotation.y=front?.032:.122;
+ const [cy,cw,ch,cx,cz]=path.at(-2);
+ const cuff=a=>[cx+cw*sin(a),cy,cz+ch*cos(a)];
+ // Calf and ankle share a ring, including its normals. Preserve the 65-step leg above it.
+ const joinAt=Math.ceil(65*(path.length-2)/(path.length-1)),ankleSteps=70;
+ grid(g,40,joinAt+ankleSteps,(u,v)=>{
+  const j=Math.round(v*(joinAt+ankleSteps)),a=tau*u;
+  if(j<joinAt){
+   const [y,w,h,x,z]=curve(path,j/65);
+   return [x+w*sin(a),y,z+h*cos(a)]
+  }
+  const [x,y,z]=ankle(a,(j-joinAt)/ankleSteps);
+  return [foot.position.x+x*cos(turn)+z*sin(turn),1377+y,foot.position.z+z*cos(turn)-x*sin(turn)]
+ },(u,v,p)=>{
+  const t=(v*(joinAt+ankleSteps)-joinAt)/ankleSteps;
+  if(t<=0)return tint(skin,0xedb5bb,.48*bell((p[1]-918)/36)+.67*sm((781-p[1])/150));
+  const flush=.22*bell((p[1]-1380)/10)*bell((cos(tau*u)+.17)/.5);
+  return tint(skin,rose,flush+.45*sm((t-.90)*10))
+ },1,1.3,true);
  function onLeg(a,y,d=1.7){
   let i=0;while(i<path.length-2&&path[i+1][0]<y)i++;
   let t=cl((y-path[i][0])/(path[i+1][0]-path[i][0])),[,w,h,x,z]=lerp(path[i],path[i+1],t);
@@ -1358,19 +1459,109 @@ function leg(s){
  let q=onLeg(1.23*s,1283,8);
  jewel(g,...q,8.3,1.81);tassel(g,...add(q,[0,19,0]),76,8.7);
  jewel(g,...onLeg(0,1272,6),3.7,2.1);
- // The shoe follows the instep to a raised counter and a separate stiletto.
- let foot=group(g,front?-23:21,1377,front?106:-66);foot.rotation.y=front?.09:.115;
- lathe(foot,[[-20,20.4,22,0,-1],[1,22.5,24.5,0,1],[19,23.7,30,0,5],[40,24.4,36,0,14],[61,24.8,34,0,34],[88,27,37,0,67],[109,27,31,0,87]],skin,1,1,32);
- function shoePoint(a,t){
-  let [z,w,b,l]=curve([[-39,.5,22,23],[-31,20,7,49],[-10,28,14,51],[18,27,41,66],[42,25,66,93],[69,32,76,117],[91,35,66,124],[116,30,77,124],[143,13,102,121],[155,.35,114,115]],t);
-  return [w*sin(a),mix(b,l,.5-.5*cos(a)),z]
+ // b runs from counter to toe. All the trims use the same surface as the vamp.
+ function mouth(a){
+  const b=(1+cos(a))*.5,w=24.3-1.55*b+6.75*b*b;
+  return [sin(a)*w-s*2.45*b*b,-1.7+86.2*pow(b,.835)-9*b**7,-32.6+127*pow(b,1.31)]
  }
- grid(foot,40,67,(u,v)=>shoePoint(u*tau,v),(u,v)=>cos(u*tau)<-.72?0x49385a:silk,0,1.35,true,false);
- for(let d of sides)stroke(foot,t=>shoePoint(2.33*d,t),50,1.44,0x493c5d);
- lathe(foot,[[38,19,18,0,-16],[57,13,14,0,-19],[81,6,8,0,-20],[121,4.9,5.7,0,-23],[126,5,6,0,-23]],(u,v,p)=>p[1]>119?ink:pearl,0,1.4,24);
- chain(foot,seq(32,t=>[26*sin(t*tau),4-6*abs(sin(t*tau)),4+31*cos(t*tau)]),9,1.88);
- jewel(foot,0,3,37,7,1.24,false);jewel(foot,0,19,40,4.7);
- let flower=knot(foot,0,74,117,17.6);flower.rotation.x=-.76;
+ function ankle(a,v){
+  const [x,y,z]=cuff(a);
+  const X=x-foot.position.x,Z=z-foot.position.z;
+  const first=[X*cos(turn)-Z*sin(turn),y-1377,X*sin(turn)+Z*cos(turn)];
+  const m=mouth(a),h=sin(a),k=cos(a),b=.5+.5*k;
+  const malleolus=bell((k+.10)/.38)*(1.65+.5*h*s);
+  const row=(d,rx,rz,cx,cz)=>[cx+rx*h,d,cz+rz*k];
+  const arr=[first,row((y-1377)*.63,19.45,22.7,(first[0]-cw*h)*.61,-2.4),
+    row(-16,19.27,23.2,s*1.4,-1.2),row(-7,19.8+.44*malleolus,24.3,.48*s,-.4),
+    row(-1.8+10.2*b,20.95+malleolus,25.7+3.1*b,0,.45),
+    [h*(21.64+.54*malleolus+1.9*b),-1.54+33.1*b**.95,-29.2+73.4*b**1.07],
+    [h*(22.6+3.6*b*b)-s*b,-1.4+62.1*b**.86,-30.9+101*b**1.19],m];
+  const p=curve(arr,v);
+  // Shallow channels alongside the extensor tendons.
+  p[2]+=(.71*bell((h+.285)/.19)+.45*bell((h-.21)/.17)-.4*bell(h/.19))*sm(k)*sm((v-.38)*4)*sm((1-v)*8);
+  return p
+ }
+ function footbed(z,x=0){
+  return 52.2+74.8*sm((z+4.8)/89.5)-2.4*sm((z-124)/34)-sm((z-32)/49)*(12.5*pow(cl(abs(x)/34.4),2.36)+4.75*sm((abs(x)-22)/10))
+ }
+ function solePlan(a){
+  const b=.5+.5*cos(a),z=-36+192*b;
+  let w=24.8+13.85*bell((b-.103)/.19)+12*bell((b-.766)/.228);
+  const x=w*sin(a)-s*2.05*sm((b-.5)/.47);
+  return [x,footbed(z,x),z]
+ }
+ // The narrow waist, full ball and almond toe have different transverse profiles.
+ function pump(a,v){
+  const b=.5+.5*cos(a),h=sin(a),k=cos(a);
+  const [x,y,z]=mouth(a),[X,Y,Z]=solePlan(a);
+  const ease=sm((b-.68)/.32);
+  const at=(r,elev,widen,forward,rise=0)=>{
+   const q=mix(z,Z,r)+forward*k;
+   const base=footbed(q,X*pow(r,.67));
+   const w=mix(x,X,r)+h*widen;
+   const yy=mix(y,base,elev)-rise*ease;
+   return [w,yy,q]
+  };
+  return curve([[x,y,z],[x+1.1*h,y-.6,z+1.12*k],[x+2.12*h,y+.11,z+2.13*k],
+   at(.235,.205,3.4,1.78,5.6),at(.496,.42,5.45,1.5,10.7),at(.802,.64,4.17,1.6,9.8),
+   at(.968,.8,2.23,1.35,5.1),[X+.62*h,Y-6.15,Z+.22*k],[X,Y-4.33,Z]],v)
+ }
+ flex=16;
+ grid(foot,112,52,(u,v)=>pump(tau*u,v),(u,v)=>{
+  const f=cos(u*tau);
+  return tint(silk,0xcabde3,.046+.17*(1-sm((f+.75)/.48))+.16*sm((v-.65)/.31)+.085*bell((v-.2)/.21))
+ },0,.83,true);
+ flex=0;
+ // Double binding with silver piping, and a contrasting sole with a closed underside.
+ for(let [v,r,col,mode] of [[.047,.83,0x86779d,4],[.155,.59,0xfffbff,3],[.259,.46,0xb9abcf,4],[.96,.81,0xb2a3be,3]]){
+  stroke(foot,t=>pump(tau*t,v),148,r,col,mode)
+ }
+ grid(foot,112,10,(u,v)=>{
+  const a=tau*u,[X,Y,Z]=solePlan(a);
+  const inset=1.8*sm((v-.43)/.57)-.21*sin(v*PI);
+  return [X-inset*sin(a),Y-4.38+4.38*v,Z-inset*cos(a)]
+ },(u,v)=>tint(0x584569,0x33283f,.38+.45*v),0,.61,true);
+ grid(foot,112,26,(u,v)=>{
+  const a=tau*u,[X,Y,Z]=solePlan(a);
+  const z=mix(Z-1.8*cos(a),56,v),x=(X-1.8*sin(a))*(1-v);
+  return [x,mix(Y,footbed(z,x),sm(v*2.1)),z]
+ },0x493958,0,0,true);
+ // Tapered satin heel, polished ferrule and a contact patch coplanar with the toe.
+ const heel=[[42,21.5,18.6,0,-13],[52,19.5,17.5,0,-14.1],[56,15.6,15.82,0,-16.15],
+  [65,10.5,11.7,0,-18.4],[82,6.34,7.2,0,-20.9],[109,4.91,5.6,0,-22.74],
+  [118,4.72,5.12,0,-22.84],[122,4.98,5.45,0,-22.82],[126.6,5.15,5.52,0,-22.8],[127,4.67,5.18,0,-22.8]];
+ lathe(foot,heel,(u,v,p)=>p[1]>121?ink:tint(pearl,0xb1a4c9,.105+.153*cos(3*tau*u)),0,.98,44,72);
+ lathe(foot,[[116,5.02,5.53,0,-22.8],[118.5,5.42,5.88,0,-22.8],[120.7,5.18,5.6,0,-22.8]],metal,3,.35,40);
+ grid(foot,40,1,(u,v)=>[4.67*(1-v)*sin(tau*u),127,5.18*(1-v)*cos(tau*u)-22.8],ink,4,0,true);
+ // A pair of leaf-shaped inlays framing the original interlaced knot.
+ for(const d of sides){
+  const leaf=(t,w)=>{
+   const a=d*(.225+.69*t);
+   let p=pump(a,.501+.167*t-.112*sin(PI*t)+w*.027*sin(PI*t));
+   p[0]+=.54*sin(a);p[1]-=.53;p[2]+=.53*cos(a);return p
+  };
+  grid(foot,22,4,(u,v)=>leaf(u,2*v-1),(u,v)=>tint(0xe1d7f1,0xb5a6cd,.7*v),4);
+  stroke(foot,t=>leaf(t,1),36,.32,0xb7a6c8);
+  stroke(foot,t=>leaf(t,-1),36,.34,0xfffeff,3);
+  stroke(foot,t=>{const p=leaf(t,1);p[1]+=1.81*sin(PI*t);p[2]+=2.24*sin(PI*t);return p},36,.37,0xbdaed3);
+ }
+ const frontPin=pump(0,.516);
+ const crest=knot(foot,frontPin[0],frontPin[1]-3.42,frontPin[2]+2.34,16.7);
+ crest.rotation.x=-.768;
+ // The ankle jewelry follows the ankle's actual cross-section.
+ const band=a=>{
+  const p=ankle(a,.462+.026*cos(4*a)+.032*cos(a));
+  return [p[0]+2.1*sin(a),p[1],p[2]+2.35*cos(a)]
+ };
+ stroke(foot,t=>band(t*tau),88,1.84,0x665273);
+ stroke(foot,t=>add(band(t*tau),[.27*sin(t*tau),-.52,.56*cos(t*tau)]),88,1.24,pearl,3);
+ for(let i=0;i<12;i++)ball(foot,...band(tau*i/12),2.57,2.61,2.63,silk,3,.43,21);
+ const [bx,by,bz]=band(0);
+ jewel(foot,bx,by,bz+1.84,6.8,1.28,false,.19);
+ const link=ankle(0,.661);
+ stroke(foot,t=>[bx,mix(by+7,link[1]+1,t),mix(bz+3.66,link[2]+2,t)],10,.76,metal,3);
+ jewel(foot,bx,link[1]+1.46,link[2]+2.7,4.35,1.36,true,.63);
+
 }
 sides.forEach(leg);
 
@@ -1783,13 +1974,152 @@ for(let x of [54,89,115]){
  }else tassel(g,0,33,7,46,7.2,false)
 }
 
-const arms=[];
+// A palm and five fingers share one surface. Subdivide the two poses and
+// the nail coordinates together so that the webs flex without any seams.
+function refineHand(points,quads){
+ const face=[],adj=points.map(()=>[]),edges=new Map(),out=[],faces=[];
+ const avg=P=>mul(P.reduce(add),1/P.length);
+ const edge=(i,j)=>min(i,j)*65536+max(i,j);
+ for(const q of quads){
+  const center=avg(q.map(i=>points[i]));face.push(center);
+  q.forEach((i,k)=>{
+   const j=q[(k+1)%4],id=edge(i,j);
+   adj[i].push([j,center]);
+   if(!edges.has(id))edges.set(id,{pair:[points[i],points[j]],sides:[]});
+   edges.get(id).sides.push(center)
+  })
+ }
+ points.forEach((p,i)=>{
+  const around=adj[i],n=around.length;
+  if(n<3){out.push(p);return}
+  const F=avg(around.map(q=>q[1])),neighbor=avg(around.map(q=>points[q[0]]));
+  out.push(mul(add(add(F,neighbor),mul(p,n-2)),1/n))
+ });
+ for(const e of edges.values()){
+  e.id=out.length;out.push(avg(e.sides.length===2?[...e.pair,...e.sides]:e.pair))
+ }
+ quads.forEach((q,i)=>{
+  const c=out.length;out.push(face[i]);
+  q.forEach((j,k)=>faces.push([j,edges.get(edge(j,q[(k+1)%4])).id,c,edges.get(edge(j,q[(k+3)%4])).id]))
+ });
+ return [out,faces]
+}
+function sculptHand(g,s){
+ let pts=[],faces=[];
+ const point=(a,b=a,u=0,v=8,d=0,t=0)=>pts.push([...a,...b,u,v,d,t])-1;
+ function join(a,b,omit=[]){
+  for(let i=0;i<a.length;i++)if(!omit.includes(i)){
+   let j=(i+1)%a.length;
+   faces.push([a[i],b[i],b[j],a[j]])
+  }
+ }
+ // The raised thumb grows out of a window on the radial side of the palm.
+ const rows=[[-14,11.6,11.6],[-8.5,13.61,13.61],[0,13.02,12.94],[8,14.2,12.2],
+   [19.6,17.4,11.2],[31.7,19.65,10.2],[39.5,20.05,8.85],[44.7,19.55,6.86],[49.6,19.25,5.6]];
+ const rings=rows.map(([y,w,h],i)=>seq(19,(_,j)=>{
+  const a=(j-5)*PI/10,ca=cos(a);
+  let x=sin(a),z=ca;
+  const f=sm((y-1)/39),k=sm((y-32)/17);
+  // Interpolate from the round wrist to the flatter knuckle row.
+  const jx=j<=10?j:20-j;
+  const across=cl((jx-5)/4,-1,1);
+  x=mix(x,across*(jx===0||jx===10?1:.981),f);
+  z=mix(z,(ca>0?1:-1)*(jx===0||jx===10?0:(.995-.35*pow(abs(across),4))),f);
+  let Y=y+k*(1.7*x-3.5*x*x+(j%2?1.25:-.72));
+  const cupping=sm((y-2)/24);
+  const knuckle=bell((y-42)/6)*((j%2)?-.7:1.16);
+  let Z=h*z+cupping*(2.15*x*x-1.14)+max(0,z)*(2.5*bell((x-.47)/.43)*bell((y-24)/12)
+     +1.16*bell((x+.62)/.36)*bell((y-24)/13)-.99*bell(x/.47)*bell((y-27)/7))
+    +min(0,z)*(knuckle+.65*bell(x/.54)*bell((y-22)/14));
+  const X=w*x+.6*cupping;
+  return point([X,Y,Z])
+ }));
+ for(let i=0;i<rings.length-1;i++)join(rings[i],rings[i+1],i===3||i===4?[8,9]:[]);
+ const rim=rings.at(-1),web=[rim[0]];
+ for(const j of [3,5,7]){
+  let [x,y,z]=lerp(pts[rim[j]],pts[rim[20-j]],.5);
+  web.push(point([x,y+1.25,z+.85]))
+ }
+ web.push(rim[10]);
+ function shaft(base,id,rest,raised,L,r){
+  // Cross-sections for the joint heads, phalanges, pad and nail bed.
+  const thumb=id===4;
+  const profile=thumb?[[.10,1.18,1.12],[.27,1.04,1.03],[.39,.94,.97],[.495,.90,.91],[.56,.93,.94],
+   [.64,.85,.88],[.73,.816,.813],[.81,.785,.793],[.895,.75,.75],[.952,.62,.56],[.991,.37,.32],[1,.14,.11]]:
+   [[.058,1.05,1.04],[.172,.987,.99],[.294,.937,.935],[.365,.953,.974],[.408,.98,.966],
+   [.477,.898,.88],[.575,.83,.83],[.652,.835,.841],[.699,.848,.85],[.765,.786,.779],
+   [.84,.748,.759],[.906,.735,.75],[.961,.625,.606],[.99,.39,.34],[1,.155,.12]];
+  function section(path,t,rx,rz){
+   const p=curve(path,t),tan=unit(sub(curve(path,t+.001),curve(path,t-.001)));
+   const side=unit([tan[1],-tan[0],0]),pad=cross(side,tan);
+   const turn=thumb?-.79*sm(t*2.65):[.09,.025,-.045,-.17][id]*t;
+   return (a)=>{
+    const u=sin(a+turn),v=cos(a+turn);
+    const a0=r*rx*1.105*u;
+    let z=r*rz*1.105*v;
+    if(cos(a)<-.45)z+=.24*sm((t-.63)/.15);
+    if(cos(a)>.42)z+=.29*bell((t-.89)/.085);
+    return add(p,add(mul(side,a0),mul(pad,z)))
+   }
+  }
+  let prev=base;
+  for(const [t,rx,rz] of profile){
+   const pose=section(rest,t,rx,rz),extended=section(raised,t,rx,rz);
+   const row=seq(7,(_,i)=>{
+    const a=i*PI/4;
+    return point(pose(a),extended(a),1.106*sin(a),(1-t)*L/r*(thumb?1.07:1),-1.106*cos(a),t)
+   });
+   join(prev,row);prev=row
+  }
+  const tip=point(add(rest.at(-1),[0,.085,0]),add(raised.at(-1),[0,.085,0]),0,0,0,1);
+  for(let j=0;j<8;j+=2)faces.push([prev[j],tip,prev[(j+2)%8],prev[j+1]])
+ }
+ for(let i=0;i<4;i++){
+  const j=8-2*i;
+  const base=[rim[j],rim[j+1],web[4-i],rim[19-j],rim[20-j],rim[21-j],web[3-i],rim[j-1]];
+  const x=[14.94,5.43,-4.22,-13.6][i], y=[48.5,49.4,48.1,44.7][i],z=[.48,-1.20,-.85,.86][i];
+  const L=[41.4,48.6,45.7,35.6][i],r=[4.78,4.96,4.57,3.96][i];
+  function path(open){
+   const fan=(open?[.155,.036,-.071,-.245]:[.176,.029,-.047,-.192])[i];
+   const curl=(open?[-.09,-.058,-.015,.054]:[.028,.092,.164,.274])[i];
+   const pip=(open?[.084,.089,.121,.148]:[.235,.29,.381,.482])[i];
+   const dip=(open?[.045,.018,.035,.068]:[.081,.166,.192,.225])[i];
+   const lateral=[-.055,-.053,.045,.128][i];
+   const path=[[x,y,z]];
+   for(let m=1;m<=10;m++){
+    const f=(m-.5)/10,h=fan+lateral*sm((f-.27)/.55);
+    const k=curl+pip*sm((f-.328)/.154)+dip*sm((f-.635)/.103);
+    path.push(add(path.at(-1),mul([sin(h),cos(h)*cos(k),cos(h)*sin(k)],L*.1)))
+   }
+   return path
+  }
+  shaft(base,i,path(false),path(true),L,r)
+ }
+ const a=rings[3],b=rings[4],c=rings[5];
+ shaft([b[8],a[8],a[9],a[10],b[10],c[10],c[9],c[8]],4,
+  [[14.2,19.2,5.5],[19.35,24.5,8.51],[22.9,31.9,11.21],[26.9,39.2,13.6],
+   [28.65,46.1,15.4],[28.86,52.55,18.21],[27.1,59.45,21.86]],
+  [[14.2,19.2,5.5],[20.48,23.4,6.9],[25.67,29.22,7.66],[29.95,35.47,8.57],
+   [34.45,41.2,8.81],[38.6,47.55,10.61],[40.35,53.6,12.51]],46,6.05);
+ for(let level=0;level<2;level++)[pts,faces]=refineHand(pts,faces);
+ const mesh={p:[],a:[],d:[],c:[],ix:[],ed:[]};
+ g.userData.fingers=true;batches.set(g,mesh);
+ for(const [x,y,z,X,Y,Z,u,v,d,t] of pts){
+  mesh.p.push(s*x,-y,z);mesh.d.push(s*(X-x),y-Y,Z-z);
+  mesh.c.push(u,v,d);mesh.a.push(1,mix(.64,.39,sm(t*6)),s<0?14:15,t)
+ }
+ for(const [i,j,k,l] of faces){
+  if(s===1)mesh.ix.push(i,j,l,l,j,k);
+  else mesh.ix.push(i,l,j,l,k,j)
+ }
+ mesh.ed=mesh.ix
+}
+const wristTurn=new T.Quaternion(),arms=[];
 for(let s of sides){
  let upper=group(waist,s*87,321,1),lower=group(upper,0,163,0),hand=group(lower,0,184,0);
 
- const digits=[];
- arms.push({s,upper,lower,hand,digits});
- lathe(lower,[[-19,.1,.1],[-14,13,14],[-5,19,20],[13,21,22],[42,23,24],[80,20,21],[128,15.8,17],[164,13,14],[179,12.9,13.3],[185,12.6,12.6],[191,10,10],[196,.1,.1]],skin,1,1.12,26);
+ arms.push({s,upper,lower,hand});
+ lathe(lower,[[-19,.1,.1],[-14,13,14],[-5,19,20],[13,21,22],[42,23,24],[80,20,21],[128,15.8,17],[164,13,14],[172,13,13.26],[177,12.77,12.8],[181,11.2,11.2],[186,.1,.1]],skin,1,1.12,40);
  // Scalloped metal armbands and falling bell sleeves
  function bellSleeve(g,start,len,w,turn,trail){
   const band=g===upper;
@@ -1850,57 +2180,8 @@ for(let s of sides){
  for(let d of sides)jewel(upper,d*19,69,24,5,1.65,false);
  chain(lower,seq(28,t=>[15.3*sin(t*tau),177-3*cos(t*tau*5),16*cos(t*tau)]),10,1.46);
  jewel(lower,0,176,17,4,1.35);
- // Local +Z is the palm. With the fingers down, the thumb is on
- // the same X side as the shoulder; when raised it points inward.
- const palmRows=[[-8,8,8],[0,12.6,12.6],[10,14.2,11.6],[21,18.6,11],
-  [32,20.4,10.3],[43,20.1,8.4],[49,18.2,6.8],[52,13,4.6],[53.5,.1,.1]];
- const palmPoint=([x,y,z])=>{
-  let radial=x*s/20,b=sm((y-2)/26);
-  return [x+s*b*1.1,y+sm((y-32)/18)*(1.4*radial-3.1*radial*radial),
-    z+b*(2.6*radial*radial+2.3*bell((radial-.52)/.43)*bell((y-24)/11)-1.3)]
- };
- lathe(hand,palmRows,(u,v,[x,y,z])=>{
-  let heat=.12*sm((v-.35)/.5)+.19*bell((x*s-12)/8)*bell((y-22)/10)*sm(z/5);
-  return tint(skin,0xffb3aa,heat)
- },1,.81,44,44,palmPoint);
- // Fine tapered creases follow the curved palm, just above the skin.
- function fold(path,size){
-  grid(hand,28,2,(u,v)=>{
-   let [a,t]=curve(path,u);
-   let [y,rx,rz]=curve(palmRows,t+size*(v-.5)*sin(PI*u));
-   return palmPoint([s*rx*sin(a),y,rz*cos(a)+.15])
-  },0xeab4a9,4)
- }
- fold([[-.94,.602],[-.48,.567],[-.13,.56],[.27,.568]],.009);
- fold([[.65,.553],[.29,.497],[.16,.429],[.17,.338],[.27,.27]],.008);
- // Each finger has its own knuckle, taper, rounded pad and nail.
- function digit(g,path,rad){
-  let F=seq(32,t=>frame(path,t));
-  const surface=(u,v,offset=0)=>{
-   let [p,h,d]=F[Math.round(v*32)],r=max(.025,p[3])*rad+offset;
-   return add(xyz(p),add(mul(h,r*sin(tau*u)),mul(d,r*cos(tau*u)*1.03)))
-  };
-  grid(g,18,32,surface,(u,v)=>tint(skin,0xf1afa7,.12*sm(v*3)+.31*sm((v-.6)/.4)),1,.61,true);
-  grid(g,10,12,(u,v)=>{
-   let a=(u-.5)*(.142+.095*pow(sin(v*PI),.42));
-   return surface(.5+a,(22+8*v)/32,.18)
-  },(u,v)=>tint(0xffcfc8,0xfff4f1,.22+.63*sm((v-.71)/.27)),4);
- }
- for(let i=0;i<4;i++){
-  let L=[42,46,43,34][i],r=[4.86,4.99,4.67,4.09][i];
-  let x=[15.1,5.3,-4.4,-13.3][i],y=[47,48,46.5,43][i];
-  let finger=group(hand,s*x,y,[1.25,-.35,-.2,1.35][i]);
-  digits.push(finger);
-  digit(finger,[[0,-5,0,1.04],[0,3,0,1],[0,L*.34,0,.91],[0,L*.49,.35,.92],
-   [0,L*.66,1.35,.84],[0,L*.77,2.6,.81],[0,L-4,4.9,.77],
-   [0,L-1.35,6.35,.61],[0,L,7.25,.025]],r)
- }
- // The thumb pad starts inside the palm, broad at the base.
- let thumb=group(hand,11*s,16,2.1);
- digits.push(thumb);
- digit(thumb,[[0,-6,-1,.52],[3*s,3,1,1.16],[6*s,10,3,1.14],
-  [10*s,16,5,.92],[14*s,21,6,.82],[16*s,26,7,.79],
-  [17.2*s,31,9.1,.69],[17.7*s,34,10.6,.55],[17.8*s,35.4,11.3,.025]],6.85);
+ sculptHand(hand,s);
+
 }
 
 // A matched pair of rib fans with curved, tensioned membrane patches.
@@ -2044,6 +2325,9 @@ const icons={
  oh:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M8 9h.1m7.8 0h.1M14 15a2 2.5 0 1 1-4 0 2 2.5 0 1 1 4 0',
  focus:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6.6 8l3.6 .6m3.6 0 3.6-.6M8 11h.1m7.8 0h.1M9 16q3-1 6 0',
  worry:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6.5 8.6l3.3-1.7m4.4 0 3.3 1.7M8 11h.1m7.8 0h.1M9 16q3-3 6 0',
+ hand:'M6.6 12.9V5.7a1.46 1.46 0 0 1 2.92 0v5.1-7.5a1.45 1.45 0 0 1 2.9 0v7.3-5.9a1.45 1.45 0 0 1 2.9 0v6.7-4.2a1.45 1.45 0 0 1 2.9 0V14c0 4.7-2.4 7.6-6.5 7.6-3.1 0-5-1.8-6.6-4.3l-2.4-4.2c-.9-1.6 1-3 2.2-1.8l1.68 1.6Z',
+ foot:'M13 2.5c-.1 4.4.6 6.8 2.6 9.2l4.2 4.5c2 2.1.8 4.4-1.5 4.4h-4.9c-1.9 0-3.5-1.6-4.1-3.2l-1.5-3.2c-.79-1.5-2.1-1.9-3.86-1.9l.8-3.8 1-6M4.2 12.3l.8 8.2M8.7 15.3c2.3-.4 4.9-1.6 6.8-3.8',
+ orbit:'M8 5a11 5 0 0 0-6 4.5c0 3 4.6 5.2 10 5.2s10-2.2 10-5.2c0-2.2-2.3-3.6-5-4.35M9 11.5l3.5 3.2-3.5 3.4M12 2v6.6m0 10.6V22',
  face:'M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M16 11a4 4 0 1 1-8 0 4 4 0 1 1 8 0M6 19q6-8 12 0',
  gaze:'M2 12q10-13 20 0-10 13-20 0zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6',
  reset:'M4 11a8 8 0 1 1 2 6M4 5v6h6',pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8L6 4Z'
@@ -2081,8 +2365,11 @@ function select(){
  expressions.forEach((b,i)=>b.setAttribute('aria-pressed',i===emotion))
 }
 select();
-const faceButton=button('aside','face','','顔を拡大',()=>preset(true));
-button('aside','reset','','全身に戻す',()=>preset(false));
+const faceButton=button('aside','face','<span>顔</span>','顔を拡大',()=>preset(true));
+const handButton=button('aside','hand','<span>手</span>','手を拡大（もう一度押すと左右切替）',()=>preset(focusMode==='right'?'left':'right'));
+const footButton=button('aside','foot','<span>足</span>','足元を拡大',()=>preset('feet'));
+button('aside','reset','<span>全身</span>','全身に戻す',()=>preset(false));
+const orbitButton=button('aside','orbit','<span>自動回転</span>','自動回転',()=>setSpin(!spinning));
 const gazeTarget=new T.Vector2();
 const gazePanel=document.createElement('section');
 gazePanel.id='gaze-panel';gazePanel.hidden=true;gazePanel.setAttribute('aria-label','視線方向');
@@ -2110,29 +2397,57 @@ const stopButton=button('aside','pause','','一時停止',()=>{
  stopButton.setAttribute('aria-pressed',stopped)
 });
 
-// Orthographic orbit, pointer-centred dolly, pan and two-finger zoom
+// Orthographic view with a separate subject pivot, screen-space pan and orbit.
 let W,H,space,topPad,viewSize,sceneScale,mouse=new Map();
-let view={yaw:0,pitch:.085,y:755,x:0,zoom:1},target={...view};
+let view={yaw:0,pitch:.085,x:0,y:0,zoom:1},target={...view};
+let turnFit=0,focusMode='full',spinning=false,phase=0,baseYaw=0,linked=false,fitMode=true;
+const pivotNow=new T.Vector3(0,-755,0),subject=new T.Vector3(),oldSubject=new T.Vector3();
+const isHand=()=>focusMode==='right'||focusMode==='left';
+const closeDetail=()=>isHand()||focusMode==='feet';
+function setSpin(on){
+ spinning=on;phase=0;baseYaw=target.yaw;
+ orbitButton.setAttribute('aria-pressed',String(on));
+ orbitButton.title=on?'自動回転を停止':closeDetail()?'左右に回してプレビュー':'自動回転（360°）';
+ if(!on)target.yaw=view.yaw
+}
+function frameZoom(){
+ const [height,width]=isHand()?[139,132]:focusMode==='feet'?[289,308]:[440,495];
+ return focusMode==='full'?1:viewSize*min(space/height,W/width)
+}
 function resize(){
  W=innerWidth;H=innerHeight;
  topPad=W<691?58:0;
  space=max(H-max(81,H-$('nav').getBoundingClientRect().top+10)-topPad,100);
  viewSize=max(1575/space,1070/W);sceneScale=viewSize;
  renderer.setPixelRatio(min(2,devicePixelRatio||1,2300/max(W,H)));
- renderer.setSize(W,H)
+ renderer.setSize(W,H);
+ if(fitMode)target.zoom=frameZoom()
 }
 function preset(close){
- let L=close?min(viewSize*space/440,viewSize*W/495):1;
- target={yaw:Math.round(target.yaw/tau)*tau,pitch:close?.03:.085,x:0,y:close?192:755,zoom:L}
+ const mode=close===true?'face':close===false?'full':close;
+ focusMode=mode;fitMode=true;linked=false;setSpin(false);
+ const yaw=mode==='feet'?.074:mode==='right'?-.177:mode==='left'?.177:0;
+ const pitch=mode==='feet'?.194:isHand()?.139:mode==='face'?.03:.085;
+ target={yaw:Math.round((view.yaw-yaw)/tau)*tau+yaw,pitch,x:0,y:0,zoom:frameZoom()};
+ faceButton.setAttribute('aria-pressed',String(mode==='face'));
+ footButton.setAttribute('aria-pressed',String(mode==='feet'));
+ handButton.setAttribute('aria-pressed',String(isHand()));
+ const name=mode==='right'?'右手':mode==='left'?'左手':'手';
+ handButton.innerHTML=svg('hand')+'<span>'+name+'</span>';
+ handButton.title=isHand()?name+'を表示中（クリックで左右切替）':'手を拡大（もう一度押すと左右切替）';
+ $('#hint').innerHTML='<span>⤢</span> '+(isHand()?'手のボタンで左右切替':'ドラッグで回転　ホイールで拡大')
 }
 function zoomAt(cx,cy,k){
- let z=cl(target.zoom*k,.68,max(8,viewSize*W/200)),d=px.value*view.zoom*(1/target.zoom-1/z);
- target.x=cl(target.x+(cx-W/2)*d,-735,735);
- target.y=cl(target.y+(cy-topPad-space*.5)*d,0,1510);target.zoom=z
+ fitMode=false;
+ const z=cl(target.zoom*k,.68,max(8,viewSize*W/74,viewSize*space/67));
+ const d=sceneScale*(1/target.zoom-1/z);
+ target.x=cl(target.x+(cx-W/2)*d,-900,900);
+ target.y=cl(target.y+(cy-topPad-space*.5)*d,-1510,1510);target.zoom=z
 }
 canvas.onwheel=e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,exp(-cl(e.deltaY*(e.deltaMode?15:1),-300,300)*.00165))};
 canvas.oncontextmenu=e=>e.preventDefault();
 canvas.onpointerdown=e=>{
+ if(spinning)setSpin(false);
  canvas.setPointerCapture(e.pointerId);mouse.set(e.pointerId,[e.clientX,e.clientY])
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>mouse.delete(e.pointerId);
@@ -2146,29 +2461,49 @@ canvas.onpointermove=e=>{
   dx*=.5;dy*=.5;pan=true
  }
  if(pan){
-  target.x=cl(target.x-dx*sceneScale/target.zoom,-735,735);
-  target.y=cl(target.y-dy*sceneScale/target.zoom,0,1510)
+  target.x=cl(target.x-dx*sceneScale/target.zoom,-900,900);
+  target.y=cl(target.y-dy*sceneScale/target.zoom,-1510,1510)
  }else{
   target.yaw-=dx*.008;target.pitch=cl(target.pitch+dy*.006,-.57,1.17)
  }
  mouse.set(e.pointerId,b)
 };
 canvas.ondblclick=()=>preset(false);
-addEventListener('resize',resize);resize();
+addEventListener('resize',resize);resize();preset(false);
 function camera(dt,open){
- for(let key in view)view[key]=mix(view[key],target[key],1-exp(-dt*(mouse.size?29:12)));
- let {pitch,yaw,x,y,zoom}=view;
- // Project the changing span and the long resting tail onto the screen.
+ if(spinning&&!stopped){
+  phase+=dt;
+  // Keep the detail sweep in front of the skirt and the loose hair.
+  if(closeDetail())target.yaw=baseYaw+(isHand()?.435:.215)*sin(phase*.71);
+  else target.yaw=baseYaw+phase*tau/15
+ }
+ const amount=1-exp(-dt*(mouse.size?29:11));
+ if(isHand()){
+  const arm=arms[focusMode==='right'?0:1];
+  arm.hand.localToWorld(subject.set(arm.s*3.5,-41,4));
+ }else if(focusMode==='feet')subject.set(0,-1406,109);
+ else subject.set(0,focusMode==='face'?-192:-755,0);
+ if(linked)pivotNow.add(subject).sub(oldSubject);
+ oldSubject.copy(subject);linked=true;
+ pivotNow.lerp(subject,amount);
+ for(const key in view){
+  if(key==='zoom')view.zoom=1/mix(1/view.zoom,1/target.zoom,amount);
+  else view[key]=mix(view[key],target[key],amount)
+ }
+ const {pitch,yaw,x,y,zoom}=view;
  let side=abs(sin(yaw)),front=abs(cos(yaw));
  let span=1040+395*open+52*weights[1];
  let tailWidth=mix(480*front+1330*side,1290*front+420*side,follow);
  let fit=max(span*front+235*side,tailWidth,1070+320*weights[3],1070);
+ turnFit=mix(turnFit,+(spinning&&focusMode==='full'),1-exp(-dt*5));
+ fit=mix(fit,max(fit,1415,span+20),turnFit);
  sceneScale=mix(max(viewSize,fit/W),viewSize,sm(zoom-1));
  let d=sceneScale/zoom;
  px.value=d;
  cam.left=-W*d*.5;cam.right=-cam.left;cam.top=(space*.5+topPad)*d;cam.bottom=cam.top-H*d;
- cam.position.set(3500*sin(yaw)*cos(pitch)+x*cos(yaw),-y+3500*sin(pitch),3500*cos(yaw)*cos(pitch)-x*sin(yaw));
- cam.rotation.order='YXZ';cam.rotation.set(-pitch,yaw,0);cam.updateProjectionMatrix()
+ cam.rotation.order='YXZ';cam.rotation.set(-pitch,yaw,0);
+ cam.position.set(x,-y,3500).applyQuaternion(cam.quaternion).add(pivotNow);
+ cam.updateProjectionMatrix()
 }
 let time=0,last=performance.now(),weights=[1,0,0,0],spread=0,lift=0,follow=0;
 function animate(now){
@@ -2199,7 +2534,7 @@ function animate(now){
   g.rotation.z=.067*sin(2.22*t+a*.02)+.024*cos(3.5*t+a)+.12*(shock-spread);
   g.rotation.x=.04*cos(2*t+a)-.041
  }
- for(let {s,upper,lower,hand,digits} of arms){
+ for(let {s,upper,lower,hand} of arms){
   const w=s<0?wave:0,c=s<0?create:0;
   let z=s*(.231+.016*sin(1.82*t-.5)+.15*shock+.89*w+.70*c);
   upper.rotation.set(-.075-.27*w-.27*c-.17*shock,0,z,'ZXY');
@@ -2208,21 +2543,18 @@ function animate(now){
   lower.rotation.set(-.234-.14*shock-.11*w-.44*c,0,s*(.282+.28*shock+w*(1.54+.084*sin(5.36*t))+c*1.1),'ZXY');
   let beat=t*5.36;
   // Take the short arc when switching directly between creation and wave.
-  const desired=goal===2?.38:s>0?2.56:[2.56,.32,.38,4.44][goal];
-  const cur=hand.userData.roll??2.56,diff=desired-cur;
+  const desired=goal===2?.38:s>0?2.72:[2.72,.32,.38,4.44][goal];
+  const cur=hand.userData.roll??2.72,diff=desired-cur;
   const roll=hand.userData.roll=weights[goal]===1?desired:
    cur+Math.atan2(sin(diff),cos(diff))*(1-exp(-step*5.8));
   hand.rotation.set(-.045-.18*shock+.26*w+.07*c,
    -s*(roll+.047*w*sin(beat-.87)),
    s*(.04+w*(.157+.235*sin(beat-.58))-.42*c+.49*shock),'ZXY');
-  let open=cl(w+.88*shock+.36*c);
-  for(let i=0;i<4;i++){
-   let curl=mix([.04,.16,.26,.395][i],[-.081,-.073,-.02,.066][i],open);
-   let fan=mix([.122,.028,-.037,-.165][i],[.145,.035,-.06,-.19][i],open);
-   digits[i].rotation.set(-curl-.026*w*sin(beat-.85-.11*i),0,
-     s*(fan+.019*w*sin(beat-.84-.085*i)),'ZXY')
-  }
-  digits[4].rotation.set(-.42+.37*open,0,s*(-.39+.49*open+.016*w*sin(beat-.68)),'ZXY');
+  const carrier=s<0?wristA:wristB;
+  carrier.value.set(0,-1,0).applyQuaternion(wristTurn.copy(hand.quaternion).invert());
+  const extend=cl(w*(.954+.046*sin(beat-.92))+.83*shock+.26*c);
+  if(s<0)grip.value.x=extend;else grip.value.y=extend;
+
  }
  magic.visible=create>.015;
  if(magic.visible){
