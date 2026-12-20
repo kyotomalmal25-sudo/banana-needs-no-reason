@@ -134,10 +134,10 @@ const batches=new Map();
 // winkBlink only supplies the closing arc during a wink.
 const features=group(head),mood={value:new T.Vector3()},gaze={value:new T.Vector2()};
 const extraMood={value:new T.Vector2()};
-const faceKeys=['winkShift','focusShift','winkBlink','worryShift','joyShift','shyShift'];
+const faceKeys=['winkShift','focusShift','winkBlink','worryShift','angryShift','shyShift'];
 const faceTargets=faceKeys.map(()=>[]);
 let facePose=null;
-let flex=0, deform=null;
+let flex=0, deform=null,mouthFill=false;
 function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
  if(facePose)g=features;
  let b=batches.get(g);
@@ -147,7 +147,7 @@ function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
   let u=i/nu,v=j/nv,p=fn(u,v),c=typeof col=='function'?col(u,v,p):col;
   if(typeof c=='number')c=rgb(c);
   let d=deform?deform(p,u,v):[0,0,0];
-  b.p.push(p[0],-p[1],p[2]);b.c.push(c[0],c[1],c[2]);let attr=line;
+  b.p.push(p[0],-p[1],p[2]);b.c.push(c[0],c[1],c[2]);let attr=mouthFill?2+v:line;
   if(kind===7&&g===waist)attr*=1-.33*sm((p[1]-295)/38);
   // Fold the upper crease (13) along the same blink as the lashes (6).
   if(g===features&&(flex===5||flex===6||flex===13)){
@@ -176,7 +176,7 @@ function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
 const vertex=`
  attribute vec3 dye,delta,extendedNormal;
  #ifdef FEATURES
-  attribute vec3 winkShift,focusShift,winkBlink,worryShift,joyShift,shyShift;
+  attribute vec3 winkShift,focusShift,winkBlink,worryShift,angryShift,shyShift;
   uniform vec2 extraMood;
   uniform vec3 mood;
  #endif
@@ -221,13 +221,13 @@ const vertex=`
   float t=motion.x, s=motion.y, blink=motion.z, wing=motion.w;
   float f=detail.z, y=-q.y;
   #ifdef FEATURES
-   vec3 shift=winkShift*mood.x+focusShift*mood.y+worryShift*mood.z+joyShift*extraMood.x+shyShift*extraMood.y;
+   vec3 shift=winkShift*mood.x+focusShift*mood.y+worryShift*mood.z+angryShift*extraMood.x+shyShift*extraMood.y;
    vec3 posed=position+delta*s+shift;
    if(f==5.||f==6.||f==13.){
     float yClosed=f==5.?-(195.+3.2*cos((abs(q.x)-32.)*.14)):position.y-detail.w;
     vec3 closed=vec3(q.x,yClosed,detail.y);
     // Preserve the smiling arc when an automatic blink crosses a wink.
-    q=mix(posed,mix(mix(closed,position+winkBlink,mood.x),position+joyShift,extraMood.x),blink);
+    q=mix(posed,mix(closed,position+winkBlink,mood.x),blink);
    }else{
     q=posed;
     q.z+=detail.w*s*(1.-s);
@@ -579,17 +579,25 @@ const frag=`
    vec3 neutral=mix(vec3(.978,.884,.85),vec3(.545,.354,.385),corner);
    c=mix(c,neutral,rest*.91);
   }
+  if(D.z==7. && mode==4. && D.y>=1.99 && extraMood.x>.001){
+   float v=D.y-2.;
+   float teeth=smoothstep(.045,.15,v)*(1.-smoothstep(.77,.94,v));
+   teeth*=1.-smoothstep(7.2,7.94,abs(P.x));
+   vec3 clenched=mix(vec3(.345,.195,.24),vec3(.995,.967,.949),teeth);
+   clenched-=vec3(.085,.096,.094)*exp(-pow((v-.70)/.085,2.))*teeth;
+   c=mix(c,clenched,extraMood.x);
+  }
   if(D.z==13.)c=mix(c,vec3(.995,.928,.893),.44*motion.z);
   if(mode==5.){ // sclera and iris on a curved eye surface
    float s=motion.y;
    vec2 p=vec2(abs(P.x)-32.05,P.y-192.46);
-   if(motion.z>.986||extraMood.x>.985||(P.x<0.&&mood.x>.982))discard;
-   p.x+=sign(P.x)*(.36*mood.x-1.65*extraMood.y)+.45*mood.y;
-   p.y+=.75*mood.y-.65*mood.z-extraMood.y*2.25;
+   if(motion.z>.986||(P.x<0.&&mood.x>.982))discard;
+   p.x+=sign(P.x)*(.36*mood.x-1.65*extraMood.y)+.45*mood.y+.75*extraMood.x;
+   p.y+=.75*mood.y-.65*mood.z-extraMood.y*2.25-.85*extraMood.x;
    // Screen-relative movement: both eyes shift together, never mirror into a cross-eye.
    // This offsets only the iris texture within the existing sclera; neutral stays exact.
    p-=vec2(sign(P.x)*gaze.x,gaze.y);
-   vec2 uv=p/vec2(10.58-s*1.35,11.9-s*1.6);
+   vec2 uv=p/vec2(10.58-s*.54-extraMood.x*.25,11.9-s*.64);
    float r=length(uv);
    float phi=atan(uv.y,uv.x+.0001);
    float ring=smoothstep(.64,.99,r);
@@ -752,7 +760,7 @@ for(let s of sides){
  }
  // The lash, liner and sclera share the same open and closed eyelids.
  function lidDelta(p,t,v){
-  let dy=(-5.35+8.85*v)*sin(PI*t),x=abs(p[0]);
+  let dy=(-2.7+4.45*v)*sin(PI*t),x=abs(p[0]);
   return [0,dy,faceZ(x,p[1]+dy)-faceZ(x,p[1])]
  }
  // The lash line follows a shallow S, with a fine upturn at the tail.
@@ -769,8 +777,12 @@ for(let s of sides){
    let dy=.35+1.2*sm(t)+arc*mix(2.6,-1.15,edge);
    return at(r,y+dy,h)
   }
-  if(j===2||j===4||(j===0&&s<0)){
-   let margin=j===4?195.1-.95*t-5.4*arc:194.2-2.66*t-2.22*arc-.83*sin(2*PI*t+.32);
+  if(j===4){
+   const dy=5.3*(1-t)-2.1*t+arc*mix(3.6,-3.0,edge);
+   return at(r,y+dy,h)
+  }
+  if(j===2||(j===0&&s<0)){
+   let margin=194.2-2.66*t-2.22*arc-.83*sin(2*PI*t+.32);
    let depth=h,fold=margin;
    if(crease!==null)fold-=1.42+(3.65+.54*crease)*arc;
    else if(flex===5)depth=.4;
@@ -838,7 +850,7 @@ for(let s of sides){
  flex=13; // the crease descends with the upper lid
  const liftBrow=(p,dy)=>[0,dy,faceZ(p[0],p[1]+dy)-faceZ(p[0],p[1])];
  facePose=(p,t,w,j)=>eyelid(p,0,j,w);
- deform=(p,t)=>liftBrow(p,-6*sin(PI*t));
+ deform=(p,t)=>liftBrow(p,-3.05*sin(PI*t));
  grid(head,32,2,(t,w)=>{
   let x=13.95+t*33.5,k=(x-13.3)/39,arc=sin(t*PI);
   let y=upper(k)-1.23-5.18*pow(arc,.83)-.51*arc*w;
@@ -851,12 +863,12 @@ for(let s of sides){
   [34.8,164.05,1.12],[42,165.2,.68],[49.7,167.55,.02]];
  facePose=(p,t,w,j)=>{
   let u=cl((abs(p[0])-13.3)/36.4),arch=sin(PI*u);
-  let dy=j===4?-2.2-1.4*arch:j===5?-3.5*(1-sm(u))+1.05*sm(u)-.9*arch:j===3?-4.65*(1-sm(u))+2.1*sm(u)-.65*arch:
+  let dy=j===4?10.9*(1-sm(u))-3.6*sm(u)+1.3*arch:j===5?-3.5*(1-sm(u))+1.05*sm(u)-.9*arch:j===3?-4.65*(1-sm(u))+2.1*sm(u)-.65*arch:
    j===1?5.12-3.88*sm(u)+.46*arch:
    -.76-1.8*arch+.61*u;
   return add(p,liftBrow(p,dy))
  };
- deform=p=>liftBrow(p,-7.7+7.9*sm((abs(p[0])-13.3)/36.4));
+ deform=p=>liftBrow(p,-3.7+3.9*sm((abs(p[0])-13.3)/36.4));
  grid(head,48,4,(t,w)=>{
   let [x,y,width]=curve(brow,t);
   return at(x,y+(.5-w)*width,1.55)
@@ -876,8 +888,8 @@ grid(head,16,2,(u,v)=>{
 flex=7;
 const mouthY=233.95;
 function lip(u,v,open=false){
- let t=2*u-1,x=(open?8.19:7.96)*t;
- let y=mouthY+(open?(v-.49)*19*sqrt(max(0,1-t*t)):
+ let t=2*u-1,x=(open?6.75:7.96)*t;
+ let y=mouthY+(open?(v-.49)*8.4*sqrt(max(0,1-t*t)):
   -.33*t*t+.22*bell((abs(t)-.68)/.26)+.34*(v-.5)*sin(u*PI));
  return [x,y,faceZ(x,y)+(open?1.15:.62)]
 }
@@ -885,8 +897,8 @@ function lip(u,v,open=false){
 function lipPose(p,u,v,j){
  let t=2*u-1,arc=max(0,1-t*t);
  if(j===4||j===5){
-  const x=(j===4?12.4:8.9)*t;
-  const y=mouthY+(j===4?.1-4.5*t*t+6.4*(v-.50)*sqrt(arc):.32-1.72*t*t-.32*t+.68*(v-.5)*sqrt(arc));
+  const x=(j===4?10.9:8.9)*t;
+  const y=mouthY+(j===4?-1.05+2.25*t*t+4.8*(v-.48)*pow(arc,.37):.32-1.72*t*t-.32*t+.68*(v-.5)*sqrt(arc));
   return [x,y,faceZ(x,y)+(j===4?1.04:.64)]
  }
  if(j===3){
@@ -901,7 +913,9 @@ function lipPose(p,u,v,j){
 }
 facePose=lipPose;
 deform=(p,u,v)=>sub(lip(u,v,true),p);
+mouthFill=true;
 grid(head,40,24,lip,(u,v)=>tint(0x853851,0xffacac,sm((v-.46-(u-.5)**2*.72)*5)),4);
+mouthFill=false;
 for(let v of [0,1]){
  facePose=(p,u,w,j)=>{
   let end=bell((abs(2*u-1)-.82)/.19);
@@ -912,10 +926,10 @@ for(let v of [0,1]){
 }
 const glintY=mouthY+3.6;
 facePose=(p,u,v,j)=>{
- let y=glintY+(j===4?2.1:j===5?.25:j===3?-.48:j===1?-.55:.07);
+ let y=glintY+(j===4?.85:j===5?.25:j===3?-.48:j===1?-.55:.07);
  return add(p,[0,y-glintY,faceZ(0,y)-faceZ(0,glintY)+.08])
 };
-deform=()=>[0,8.3,faceZ(0,glintY+8.3)-faceZ(0,glintY)];
+deform=()=>[0,3.0,faceZ(0,glintY+3.0)-faceZ(0,glintY)];
 ball(head,0,glintY,faceZ(0,glintY)+.82,2.35,.56,.3,0xffffff,4);
 facePose=null;flex=0;deform=null;
 // Swept ears with recessed concha
@@ -2435,7 +2449,7 @@ bake();
 const icons={
  bow:'M13 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4M12 8l-5 5 1 3 4-3 3 2m-4-3 2 6-2 4m2-4 5 4M5 7l-2 2m3 1-2 2',
  float:'M12 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4M9 9l-4 5m10-5 4 5M9 8l3 7 3-7m-3 7-3 4m3-4 3 4M4 21q4-2 8 0t8 0',
- joy:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6 10q2-3 4 0m4 0q2-3 4 0M8 14h8q-4 7-8 0Z',
+ angry:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M6 8l4 3m8-3-4 3M8 12h.1m7.8 0h.1M8 17q4-6 8 0Z M9 16h6',
  shy:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M7 10l2 1m6 0 2-1M5 14l1-1m1 2 1-1m8 0 1-1m1 2 1-1M10 16q2 1 4 0',
 
  hip:'M12 2a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 8l-4 5 4 3m5-8 5 4-4 3M9 8l1 7-3 7m6-14-1 7 4 7',
@@ -2475,12 +2489,12 @@ function controlRow(label,cls){
 }
 const poseList=controlRow('モーション','motion-row');
 const motionNames=['待機','手を振る','翼を開く','創作','腰に手','リラックス','お辞儀','浮遊'];
-let poses=motionNames.map((label,i)=>button(poseList,['stand','wave','wings','magic','hip','relax','bow','float'][i],label,i===2?'翼を開く（驚きのポーズ）':label,()=>{
+let poses=motionNames.map((label,i)=>button(poseList,['stand','wave','wings','magic','hip','relax','bow','float'][i],label,label,()=>{
  if(goal!==i){motionClocks[i]=stopped?(i===6?1.75:0):0}
- goal=i;emotion=i===2?1:i===6?5:0;
+ goal=i;
  if(stopped){
   weights=weights.map((_,j)=>+(j===goal));
-  spread=goal===7?.94:weights[2];lift=follow=[0,.94,1,.83,0,0,0,.38][goal];blendFace(1)
+  spread=goal===7?.94:weights[2];lift=follow=[0,.94,1,.83,0,0,0,.38][goal]
  }
  select()
 }));
@@ -2489,7 +2503,7 @@ const expressions=[];
 for(const [i,label,icon,ref] of [
  [0,'通常','smile','穏やか'],[2,'微笑み','wink','片目を閉じる'],
  [1,'驚き','oh'],[3,'真剣','focus'],[4,'困り顔','worry','少し困る'],
- [5,'笑顔','joy','両目を閉じた笑顔'],[6,'照れ','shy','頬を染める']
+ [5,'怒り','angry','眉を寄せて歯を食いしばる'],[6,'照れ','shy','頬を染める']
 ]){
  expressions[i]=button(expressionList,icon,label,'表情・'+label+(ref?'（'+ref+'）':''),()=>{
   emotion=i;if(stopped)blendFace(1);select()
