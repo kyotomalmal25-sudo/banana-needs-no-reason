@@ -2454,7 +2454,7 @@ const stopButton=button('aside','pause','','一時停止',()=>{
 // Orthographic view with a separate subject pivot, screen-space pan and orbit.
 let W,H,space,topPad,viewSize,sceneScale,mouse=new Map();
 let view={yaw:0,pitch:.085,x:0,y:0,zoom:1},target={...view};
-let turnFit=0,focusMode='full',spinning=false,phase=0,baseYaw=0,linked=false,fitMode=true;
+let turnFit=0,faceCloseUp=false,spinning=false,phase=0,baseYaw=0,linked=false,fitMode=true;
 const pivotNow=new T.Vector3(0,-755,0),subject=new T.Vector3(),oldSubject=new T.Vector3();
 function setSpin(on){
  spinning=on;phase=0;baseYaw=target.yaw;
@@ -2463,7 +2463,7 @@ function setSpin(on){
  if(!on)target.yaw=view.yaw
 }
 function frameZoom(){
- return focusMode==='full'?1:viewSize*min(space/440,W/495)
+ return faceCloseUp ? viewSize*min(space/440,W/495) : 1
 }
 function resize(){
  W=innerWidth;H=innerHeight;
@@ -2475,8 +2475,8 @@ function resize(){
  if(fitMode)target.zoom=frameZoom()
 }
 function preset(face){
- focusMode=face?'face':'full';fitMode=true;linked=false;setSpin(false);
- target={yaw:Math.round(view.yaw/tau)*tau,pitch:face?.03:.085,x:0,y:0,zoom:frameZoom()};
+ faceCloseUp=face;fitMode=true;linked=false;setSpin(false);
+ target={yaw:Math.round(view.yaw/tau)*tau,pitch:face ? .03 : .085,x:0,y:0,zoom:frameZoom()};
  faceButton.setAttribute('aria-pressed',String(face))
 }
 function zoomAt(cx,cy,k){
@@ -2518,7 +2518,7 @@ function camera(dt,open){
   target.yaw=baseYaw+phase*tau/15
  }
  const amount=1-exp(-dt*(mouse.size?29:11));
- if(focusMode==='face')subject.set(root.position.x,-192+root.position.y,0);
+ if(faceCloseUp)subject.set(root.position.x,-192+root.position.y,0);
  else subject.set(root.position.x*.6,-755,0);
  if(linked)pivotNow.add(subject).sub(oldSubject);
  oldSubject.copy(subject);linked=true;
@@ -2532,7 +2532,7 @@ function camera(dt,open){
  let span=1040+395*open+52*weights[1];
  let tailWidth=mix(480*front+1330*side,1290*front+420*side,follow);
  let fit=max(span*front+235*side,tailWidth,1070+320*weights[3],1070);
- turnFit=mix(turnFit,+(spinning&&focusMode==='full'),1-exp(-dt*5));
+ turnFit=mix(turnFit,+(spinning&&!faceCloseUp),1-exp(-dt*5));
  fit=mix(fit,max(fit,1415,span+20),turnFit);
  sceneScale=mix(max(viewSize,fit/W),viewSize,sm(zoom-1));
  let d=sceneScale/zoom;
