@@ -254,9 +254,12 @@ void main(){
   // 頭の上：つむじと分け目は濃く、上から約8〜12cmの所に天使の輪
   float hr = length(vP/vec3(0.0888, 0.1034, 0.0966)), e = vP.y/0.1034/max(hr, 1e-3), hd = 1.0 - smoothstep(1.3, 1.55, hr);
   s -= 0.13*hd*smoothstep(0.80, 0.98, e);
-  float dr = vn(x*0.30 + sd*7.0), dr2 = vn(x*0.8 + sd*3.0);
-  e += 0.13*smoothstep(0.02, -0.05, vP.z);                                    // 後ろでは少し低い所を通す
-  float ring = smoothstep(0.33, 0.40, e + 0.20*(dr - 0.4) + 0.06*(dr2 - 0.5))*(1.0 - smoothstep(0.52, 0.61, e - 0.14*(dr - 0.5) - 0.10*(dr2 - 0.5)));
+  float dr = vn(x*0.30 + sd*7.0), dr2 = vn(x*0.8 + sd*3.0), lk = h1(floor(sd*2.0) + 3.0);
+  e += 0.20*smoothstep(0.02, -0.05, vP.z);                                    // 後ろでは少し低い所を通す
+  float q1 = x/15.0 + sd*3.3 + 0.6*vn(x*0.09 + sd), tq = abs(fract(q1)*2.0 - 1.0), q2 = x/6.2 + sd*5.1, tq2 = abs(fract(q2)*2.0 - 1.0);   // 大小のギザギザ（下向きにとがる）
+  float lo = 0.45 + 0.14*(lk - 0.5) - 0.26*tq*(0.3 + 0.7*h1(floor(q1 + 0.5))) - 0.09*tq2*h1(floor(q2 + 0.5));
+  float hi = 0.61 + 0.13*(lk - 0.5) + 0.10*(dr - 0.5) + 0.07*(dr2 - 0.5) - 0.05*tq;
+  float ring = smoothstep(lo - 0.02, lo + 0.035, e)*(1.0 - smoothstep(hi - 0.05, hi + 0.03, e))*(0.45 + 0.55*smoothstep(0.2, 0.42, vn(x*0.13 + sd*13.0)));
   ring *= hd*smoothstep(0.1, 0.55, dot(n, v))*smoothstep(-0.35, 0.35, dot(n, uLight))*(1.0 - 0.75*b*b);
   s = mix(s, 0.94 + 0.12*dr2, 0.9*ring*smoothstep(0.02, 0.2, 0.32 - vH.x));
   s -= 0.17*hline(x, sd, 6.5, 0.30, vU.z);
@@ -276,7 +279,7 @@ const hairLineMat = new THREE.ShaderMaterial({ side: THREE.BackSide, fragmentSha
 
 // パレット
 const PAL = {
-  skin: 0xffe6d6, skinS1: 0xf6c2ad, skinS2: 0xe29d8c,
+  skin: 0xffebe1, skinS1: 0xf8cdbb, skinS2: 0xe19b88,
   hair: 0xee7433, hairS1: 0xcf5424, hairS2: 0xa63d1d, hairLine: 0x6e2610,
   ivory: 0xfaf1e4, ivoryS1: 0xead6c4, ivoryS2: 0xcdb3a3,
   black: 0x3b2c28, blackS1: 0x2a1f1d, blackS2: 0x1d1514,
@@ -284,8 +287,24 @@ const PAL = {
   gold: 0xe2ae55, goldS1: 0xbe8233, goldS2: 0x8f5c21,
   brown: 0x6b3d24, line: 0x4a2a1c,
 };
+// 肌：段のないなだらかな陰影。aS は形に合わせた影の足し込み（耳のくぼみなど。無い形では0）、uTop は上側にかかる影（首のあごの影）
+function skinMat(top = [0, 0, 0]) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uC: { value: col3(PAL.skin) }, uS1: { value: col3(PAL.skinS1) }, uS2: { value: col3(PAL.skinS2) }, uLight: SH.light, uTop: { value: V3(...top) } },
+    vertexShader: `attribute float aS; varying vec3 vN, vV; varying float vS, vY;
+void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = -mv.xyz; vS = aS; vY = position.y; gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: `uniform vec3 uC, uS1, uS2, uLight, uTop; varying vec3 vN, vV; varying float vS, vY;
+void main(){
+  vec3 n = normalize(vN), v = normalize(vV); if(!gl_FrontFacing) n = -n;
+  float l = dot(n, uLight)*0.5 + 0.5, f = 1.0 - max(dot(n, v), 0.0);
+  float d = 0.85*(1.0 - smoothstep(0.12, 0.66, l)) + 0.32*smoothstep(0.45, 1.0, f) + vS + uTop.z*smoothstep(uTop.x, uTop.y, vY);
+  vec3 c = mix(uC, uS1, smoothstep(0.0, 0.75, d)); c = mix(c, uS2, smoothstep(0.7, 1.7, d));
+  gl_FragColor = vec4(c, 1.0);
+}`,
+  });
+}
 const MAT = {
-  skin: toonMat(PAL.skin, { s1: PAL.skinS1, s2: PAL.skinS2, t1: 0.42, t2: 0.2, rim: 0.12, rimC: 0xffd8c8 }),
+  skin: skinMat(), neck: skinMat([-0.05, 0.0, 1.35]), ear: skinMat(),
   hair: hairMat(), hairLong: hairMat(), hairCap: hairMat({ cap: true }),
   ivory: toonMat(PAL.ivory, { s1: PAL.ivoryS1, s2: PAL.ivoryS2, rim: 0.12 }),
   black: toonMat(PAL.black, { s1: PAL.blackS1, s2: PAL.blackS2, rim: 0.35, rimC: 0xb08a6a }),
@@ -648,6 +667,8 @@ const chest = bone(spine, 0, 0.17, 0);
 const neck = bone(chest, 0, 0.19, -0.008);
 const head = bone(neck, 0, 0.075, 0.008);
 const HC = V3(0, 0.085, 0);          // 頭部中心（head空間）
+const HEAD_S = 1.1;                  // 頭全体（顔・髪・花・リボン）の大きさ
+head.scale.setScalar(HEAD_S);
 const LA1 = 0.25, LA2 = 0.23;        // 上腕・前腕
 const LL1 = 0.39, LL2 = 0.385;       // 大腿・下腿
 
@@ -666,25 +687,25 @@ MAT.heel = toonMat(0x6e4028, { s1: 0x55301c, s2: 0x3c2012 });
 // ブラウス上半身（chest空間, 原点=y1.19）
 part(chest, loft([
   { y: 0.215, rx: 0.03, rz: 0.03 },
-  { y: 0.19, rx: 0.07, rzf: 0.05, rzb: 0.05 },
-  { y: 0.155, rx: 0.122, rzf: 0.072, rzb: 0.068 },
-  { y: 0.1, rx: 0.12, rzf: 0.098, rzb: 0.074 },
-  { y: 0.05, rx: 0.113, rzf: 0.106, rzb: 0.071 },
-  { y: 0.0, rx: 0.098, rzf: 0.088, rzb: 0.067 },
-  { y: -0.06, rx: 0.084, rzf: 0.07, rzb: 0.06 },
-  { y: -0.13, rx: 0.08, rzf: 0.064, rzb: 0.058 },
+  { y: 0.19, rx: 0.062, rzf: 0.05, rzb: 0.05 },
+  { y: 0.155, rx: 0.094, rzf: 0.072, rzb: 0.068 },
+  { y: 0.1, rx: 0.0965, rzf: 0.098, rzb: 0.074 },
+  { y: 0.05, rx: 0.094, rzf: 0.106, rzb: 0.071 },
+  { y: 0.0, rx: 0.082, rzf: 0.088, rzb: 0.067 },
+  { y: -0.06, rx: 0.067, rzf: 0.064, rzb: 0.054 },
+  { y: -0.13, rx: 0.056, rzf: 0.046, rzb: 0.044 },
 ], { seg: 36, sub: 4, rf: (th, v) => 1 + 0.012 * Math.sin(th * 14) * sstep(0.3, 0.6, v) }), MAT.ivory, { ol: 1 });
 // 首
-part(neck, G.cyl(0.028, 0.031, 0.12, 16), MAT.skin, { p: [0, 0.05, 0.004], ol: 0.8 });
+part(neck, G.cyl(0.028, 0.031, 0.12, 24, 12), MAT.neck, { p: [0, 0.05, 0.004], ol: 0.8 });
 
 // コルセット（spine空間, 原点=y1.02）
 const corsetGeo = loft([
-  { y: 0.168, rx: 0.106, rzf: 0.094, rzb: 0.077 },
-  { y: 0.12, rx: 0.096, rzf: 0.083, rzb: 0.071 },
-  { y: 0.07, rx: 0.087, rzf: 0.074, rzb: 0.065 },
-  { y: 0.02, rx: 0.092, rzf: 0.077, rzb: 0.069 },
-  { y: -0.03, rx: 0.106, rzf: 0.087, rzb: 0.08 },
-  { y: -0.058, rx: 0.124, rzf: 0.104, rzb: 0.098 },
+  { y: 0.168, rx: 0.0855, rzf: 0.092, rzb: 0.077 },
+  { y: 0.12, rx: 0.079, rzf: 0.083, rzb: 0.071 },
+  { y: 0.07, rx: 0.0725, rzf: 0.074, rzb: 0.065 },
+  { y: 0.02, rx: 0.079, rzf: 0.077, rzb: 0.069 },
+  { y: -0.03, rx: 0.1, rzf: 0.087, rzb: 0.086 },
+  { y: -0.058, rx: 0.123, rzf: 0.104, rzb: 0.098 },
 ], { seg: 40, sub: 4, yf: (th, v) => Math.pow(v, 3) * (0.032 * Math.exp(-Math.pow(th / 0.22, 2)) - 0.024 * Math.exp(-Math.pow((Math.abs(th) - 0.62) / 0.28, 2))) });
 MAT.corset = trimMat('black', [0, 0, 0.045, 0.06]);
 part(spine, corsetGeo, MAT.corset, { ol: 1.1, olc: 0x1a100c });
@@ -741,19 +762,20 @@ function setHand(h, P) {
   for (let k = 0; k < 3; k++) { h.thumb[k].rotation.x = P.t[k] * 0.8; h.thumb[k].rotation.z = -s * P.t[k] * 0.55; }
 }
 
+const SHX = 0.11, SHY = 0.145;       // 肩関節の位置（chest空間）
 function makeArm(s) {
-  const sh = bone(chest, s * 0.155, 0.155, -0.005);
+  const sh = bone(chest, s * SHX, SHY, -0.005);
   const el = bone(sh, 0, -LA1, 0);
   const wr = bone(el, 0, -LA2, 0);
   // 上腕のパフスリーブ：肩から肘までふくらませる（ギャザーのひだ入り）
   part(sh, loft([
-    { y: 0.035, rx: 0.022 }, { y: 0.0, rx: 0.05 }, { y: -0.06, rx: 0.06 }, { y: -0.13, rx: 0.07 },
-    { y: -0.2, rx: 0.078 }, { y: -0.25, rx: 0.075 }, { y: -0.285, rx: 0.06 }, { y: -0.3, rx: 0.044 },
+    { y: 0.012, rx: 0.01 }, { y: 0.002, rx: 0.02 }, { y: -0.025, rx: 0.027 }, { y: -0.06, rx: 0.032 }, { y: -0.1, rx: 0.0365 }, { y: -0.15, rx: 0.044 },
+    { y: -0.2, rx: 0.0555 }, { y: -0.24, rx: 0.0615 }, { y: -0.265, rx: 0.0605 }, { y: -0.285, rx: 0.051 }, { y: -0.3, rx: 0.036 },
   ], { seg: 36, sub: 4, rf: (th, v) => 1 + 0.06 * Math.sin(th * 11 + 0.5) * Math.sin(Math.PI * v) + 0.025 * Math.sin(th * 23) * sstep(0.75, 1, v) }), MAT.ivory, { ol: 1 });
-  part(el, G.sphere(0.063, 22, 16), MAT.ivory, { ol: 1 });
+  part(el, G.sphere(0.063, 32, 24), MAT.ivory, { ol: 1 });
   // 前腕：肘から袖口へ向かってすぼめる
   part(el, loft([
-    { y: 0.035, rx: 0.058 }, { y: 0.0, rx: 0.064 }, { y: -0.035, rx: 0.058 }, { y: -0.065, rx: 0.046 }, { y: -0.088, rx: 0.037 }, { y: -0.1, rx: 0.033 },
+    { y: 0.036, rx: 0.05 }, { y: 0.02, rx: 0.059 }, { y: 0.0, rx: 0.0618 }, { y: -0.035, rx: 0.0565 }, { y: -0.065, rx: 0.046 }, { y: -0.088, rx: 0.037 }, { y: -0.1, rx: 0.033 },
   ], { seg: 32, sub: 4, rf: (th, v) => 1 + 0.06 * Math.sin(th * 12) * sstep(0.2, 0.8, v) }), MAT.ivory, { ol: 1 });
   // 編み上げ袖口（少し太く・長くして紐を見やすく）
   part(el, loft([
@@ -846,7 +868,7 @@ const _unit = headGeo.attributes.position.array.slice();
   headGeo.computeVertexNormals(); }
 const headMesh = part(head, headGeo, MAT.skin, { p: [HC.x, HC.y, HC.z], ol: 1, olc: 0x9a5a48 });
 // 顔マスク（Canvasでコード描画した目・眉・口を貼る）
-const faceCv = document.createElement('canvas'); faceCv.width = faceCv.height = 1024;
+const faceCv = document.createElement('canvas'); faceCv.width = faceCv.height = 1536;
 const fctx = faceCv.getContext('2d');
 const faceTex = new THREE.CanvasTexture(faceCv); faceTex.anisotropy = 4; faceTex.premultiplyAlpha = true;
 const FX0 = -0.075, FX1 = 0.075, FY0 = -0.115, FY1 = 0.035;
@@ -860,109 +882,139 @@ const FX0 = -0.075, FX1 = 0.075, FY0 = -0.115, FY1 = 0.035;
     if (ok) keep.push(idx[t], idx[t + 1], idx[t + 2]);
   }
   g.setIndex(keep); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('aF', new THREE.BufferAttribute(Float32Array.from({ length: p.count }, (_, i) => sstep(0.27, 0.46, _unit[i * 3 + 2])), 1));   // 横のふちへ向かって消す
   const fm = new THREE.ShaderMaterial({
     uniforms: { map: { value: faceTex } }, transparent: true, depthWrite: false, premultipliedAlpha: true,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-    fragmentShader: `uniform sampler2D map; varying vec2 vUv; void main(){ vec4 c = texture2D(map, vUv); if(c.a < 0.004) discard; gl_FragColor = c; }`,
+    vertexShader: `attribute float aF; varying vec2 vUv; varying float vF; void main(){ vUv = uv; vF = aF; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying float vF; void main(){ vec4 c = texture2D(map, vUv)*vF; if(c.a < 0.004) discard; gl_FragColor = c; }`,
   });
   const fmesh = new THREE.Mesh(g, fm); fmesh.position.copy(HC); fmesh.renderOrder = 2; head.add(fmesh);
 }
 const bez = (a, b, c, d, t) => { const u = 1 - t; return [u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0], u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1]]; };
+// 目の中心は (±0.0325, EY)。s: 左右、ex: 目尻の向きを正とする横の位置
+const EY = -0.0292;
 function drawEye(c, s, open, e) {
-  // 一回り大きく、少し吊り気味の切れ長（目尻を高く、横長に）
-  const cx = s * 0.0325, cy = -0.0245, W = 0.0172;
-  const P = (ex, ey) => [cx + s * ex, cy + ey];
-  const sq = (1 - e) * 0.3;
-  const Hup = 0.0135 + 0.004 * e, Hlo = 0.0092 * (1 - sq) + 0.0026 * e;
-  const upY = (k) => lerp(-Hlo * 0.5, Hup * k, open);
-  const I = P(-W, -0.0024), O = P(W + 0.0014, 0.0036 - 0.0012 * e);
-  const U1 = P(-W * 0.55, upY(0.98)), U2 = P(W * 0.4, upY(1.08));
-  const D1 = P(-W * 0.35, -Hlo), D2 = P(W * 0.55, -Hlo * 0.82);
+  const cx = s * 0.0325, cy = EY, P = (ex, ey) => [cx + s * ex, cy + ey], mixP = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
+  // まぶたの縁：閉じた形（ゆるく下へふくらむ弧）→ ふだんの形 → 見開き
+  const lid = (shut, norm, wide) => shut.map((q, i) => { const o = mixP(norm[i], wide[i], e); return P(lerp(q[0], o[0], open), lerp(q[1], o[1], open)); });
+  const shut = [[-0.0148, -0.0036], [-0.0075, -0.0098], [0.0085, -0.0106], [0.0172, -0.0034]];
+  const [I, U1, U2, O] = lid(shut, [[-0.0152, -0.0016], [-0.0100, 0.0061], [0.0066, 0.0085], [0.0174, 0.0022]], [[-0.0152, -0.0010], [-0.0102, 0.0132], [0.0070, 0.0142], [0.0172, 0.0034]]);
+  const [, D1, D2] = lid(shut, [[0, 0], [-0.0092, -0.0109], [0.0104, -0.0136], [0, 0]], [[0, 0], [-0.0092, -0.0138], [0.0104, -0.0160], [0, 0]]);
   const upper = () => { c.moveTo(...I); c.bezierCurveTo(...U1, ...U2, ...O); };
+  const disc = (x, y, rx, ry, rot = 0) => { c.beginPath(); c.ellipse(x, y, rx, ry, rot, 0, TAU); c.fill(); };
   c.save();
   c.beginPath(); upper(); c.bezierCurveTo(...D2, ...D1, ...I); c.closePath();
-  c.fillStyle = '#fffaf4'; c.fill(); c.clip();
+  c.fillStyle = '#fffcf9'; c.fill(); c.clip();
   if (open > 0.05) {
-    // 虹彩：濃いオレンジ（上は瞼の影で暗く、下へ向かって明るい橙）
-    const ir = 0.0108 * (1 - 0.2 * e), iry = ir * 1.1;
-    const icx = cx + s * 0.0006, icy = cy + 0.0006 + 0.0012 * e;
-    const gr = c.createLinearGradient(0, icy + iry, 0, icy - iry);
-    gr.addColorStop(0, '#4e1a06'); gr.addColorStop(0.32, '#9a380c'); gr.addColorStop(0.68, '#d45f16'); gr.addColorStop(1, '#ee8a2c');
-    c.fillStyle = gr; c.beginPath(); c.ellipse(icx, icy, ir, iry, 0, 0, TAU); c.fill();
-    c.lineWidth = 0.001; c.strokeStyle = '#3e1404'; c.stroke();
-    c.fillStyle = 'rgba(46,12,3,0.94)'; c.beginPath(); c.ellipse(icx, icy + 0.0008, ir * 0.4, iry * 0.46, 0, 0, TAU); c.fill();
-    c.strokeStyle = 'rgba(255,176,90,0.8)'; c.lineWidth = 0.0013;
-    c.beginPath(); c.ellipse(icx, icy - iry * 0.16, ir * 0.64, iry * 0.6, 0, Math.PI * 1.18, Math.PI * 1.82); c.stroke();
-    c.strokeStyle = 'rgba(110,50,30,0.34)'; c.lineWidth = 0.0065; c.beginPath(); upper(); c.stroke();
-    // 白い反射光（大・小・下のきらめき）
-    c.fillStyle = '#ffffff';
-    c.beginPath(); c.ellipse(icx - s * 0.0038, icy + 0.0046, 0.0036, 0.0029, 0.4 * s, 0, TAU); c.fill();
-    c.beginPath(); c.ellipse(icx + s * 0.0042, icy - 0.0052, 0.0016, 0.0016, 0, 0, TAU); c.fill();
-    c.fillStyle = 'rgba(255,255,255,0.75)';
-    c.beginPath(); c.ellipse(icx + s * 0.0006, icy - 0.0068, 0.0019, 0.0008, 0, 0, TAU); c.fill();
+    // 瞳：上は焦げ茶、下へ向かって明るい琥珀色。上の2割ほどは上まぶたに隠れ、下端は下まぶたに軽く触れる
+    const ir = 0.0091 * (1 - 0.12 * e), iry = 0.0101 * (1 - 0.1 * e), ix = cx + s * 0.0004, iy = cy + 0.0003 + 0.0010 * e;
+    c.save(); c.beginPath(); c.ellipse(ix, iy, ir, iry, 0, 0, TAU); c.clip();
+    let g = c.createLinearGradient(0, iy + iry, 0, iy - iry);
+    for (const [t, k] of [[0, '#2f130e'], [0.26, '#4a2016'], [0.42, '#803a1c'], [0.56, '#c4672a'], [0.72, '#ec9444'], [1, '#ffcd88']]) g.addColorStop(t, k);
+    c.fillStyle = g; c.fillRect(ix - ir, iy - iry, ir * 2, iry * 2);
+    g = c.createRadialGradient(ix, iy - iry * 0.62, 0, ix, iy - iry * 0.62, ir * 0.72);
+    g.addColorStop(0, 'rgba(255,228,168,0.92)'); g.addColorStop(0.5, 'rgba(255,206,132,0.5)'); g.addColorStop(1, 'rgba(255,200,90,0)');
+    c.fillStyle = g; c.fillRect(ix - ir, iy - iry, ir * 2, iry * 2);
+    // 上側に映り込む、くすんだ反射（低い山が並ぶ形）
+    c.fillStyle = 'rgba(176,146,150,0.38)';
+    for (const [x, y, r] of [[-0.6, 0.3, 0.2], [-0.24, 0.42, 0.2], [0.18, 0.44, 0.23], [0.6, 0.32, 0.2]]) disc(ix + x * ir, iy + y * iry, r * ir, r * iry * 0.8);
+    // 瞳孔のまわりの弧
+    c.strokeStyle = 'rgba(140,54,18,0.45)'; c.lineWidth = 0.0007;
+    c.beginPath(); c.ellipse(ix, iy, ir * 0.56, iry * 0.60, 0, Math.PI * 0.86, Math.PI * 1.22); c.stroke(); c.beginPath(); c.ellipse(ix, iy, ir * 0.56, iry * 0.60, 0, Math.PI * 1.78, Math.PI * 2.14); c.stroke();
+    c.fillStyle = '#270d09'; disc(ix, iy + 0.0006, ir * 0.27, iry * 0.33);
+    // ふち：上は濃く、下は赤茶
+    g = c.createLinearGradient(0, iy + iry, 0, iy - iry); g.addColorStop(0, '#2a100b'); g.addColorStop(0.55, '#6b2a14'); g.addColorStop(1, '#a8561f');
+    c.strokeStyle = g; c.lineWidth = 0.0017; c.beginPath(); c.ellipse(ix, iy, ir, iry, 0, 0, TAU); c.stroke();
+    c.restore();
+    // 上まぶたが落とす影
+    c.strokeStyle = 'rgba(110,66,66,0.30)'; c.lineWidth = 0.0052; c.beginPath(); upper(); c.stroke();
+    // 光：左右の目とも同じ側に、丸い光と、下の両わきの小さい光
+    c.fillStyle = '#ffffff'; disc(ix - 0.0021, iy + 0.0037, 0.0018, 0.0018);
+    c.fillStyle = 'rgba(255,255,255,0.92)'; disc(ix - ir * 0.76, iy - iry * 0.36, 0.0013, 0.0006, 0.35); disc(ix + ir * 0.76, iy - iry * 0.3, 0.0013, 0.0006, -0.35);
   }
   c.restore();
-  // まつ毛ライン（太さ可変）
-  const N = 28, top = [], bot = [];
+  // 上まつ毛：太く濃く。目頭は細く、目尻へ向かって太くなり、先は細く流す
+  const N = 36, top = [], bot = [], nrm = [], thk = lerp(0.55, 1, open);
   for (let i = 0; i <= N; i++) {
-    const t = i / N; const p = bez(I, U1, U2, O, t);
-    const p2 = bez(I, U1, U2, O, Math.min(1, t + 0.01)), p1 = bez(I, U1, U2, O, Math.max(0, t - 0.01));
-    let nx = -(p2[1] - p1[1]), ny = (p2[0] - p1[0]); const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l; if (ny < 0) { nx = -nx; ny = -ny; }
-    // 上まつ毛は太め（目尻へ向かってさらに太く）
-    const th = 0.001 + 0.0029 * Math.sin(Math.PI * Math.pow(t, 0.75)) + 0.0017 * sstep(0.55, 1, t);
-    top.push([p[0] + nx * th, p[1] + ny * th]); bot.push([p[0] - nx * 0.0004, p[1] - ny * 0.0004]);
+    const t = i / N, p = bez(I, U1, U2, O, t), a = bez(I, U1, U2, O, Math.max(0, t - 0.01)), b = bez(I, U1, U2, O, Math.min(1, t + 0.01));
+    let nx = a[1] - b[1], ny = b[0] - a[0]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l; if (ny < 0) { nx = -nx; ny = -ny; }
+    const th = (0.0005 + 0.0031 * sstep(0, 0.42, t) + 0.0007 * sstep(0.5, 0.95, t)) * thk;
+    nrm.push([nx, ny]); top.push([p[0] + nx * th, p[1] + ny * th]); bot.push([p[0] - nx * 0.0005, p[1] - ny * 0.0005]);
   }
-  c.fillStyle = '#2e140b'; c.beginPath(); c.moveTo(...top[0]);
+  const tail = [O[0] + s * 0.0072, O[1] + lerp(-0.0020, 0.0021, open)];
+  const lash = c.createLinearGradient(I[0], 0, tail[0], 0);
+  lash.addColorStop(0, '#6a2c18'); lash.addColorStop(0.22, '#371710'); lash.addColorStop(0.7, '#26100b'); lash.addColorStop(1, '#46200f');
+  c.fillStyle = lash; c.beginPath(); c.moveTo(I[0] - s * 0.0016, I[1] - 0.0013);
   for (const q of top) c.lineTo(...q);
-  // 目尻のはね（上向きに切れ上がる）
-  c.lineTo(O[0] + s * 0.0068, O[1] + 0.0034); c.lineTo(O[0] + s * 0.0045, O[1] - 0.0004);
-  for (let i = bot.length - 1; i >= 0; i--) c.lineTo(...bot[i]);
+  c.quadraticCurveTo(O[0] + s * 0.0026, O[1] + 0.0029 * thk, ...tail);
+  // 目尻の下側：下まぶたの外側へ少し回り込む
+  const d3 = bez(I, D1, D2, O, 0.93), d2 = bez(I, D1, D2, O, 0.84);
+  c.quadraticCurveTo(O[0] + s * 0.0026, O[1] - 0.0010 * open, d3[0] + s * 0.0010 * open, d3[1] - 0.0002); c.lineTo(...d2); c.lineTo(d3[0] - s * 0.0005, d3[1] + 0.0004);
+  for (let i = N; i >= 0; i--) c.lineTo(...bot[i]);
   c.closePath(); c.fill();
-  // 下まつ毛・二重線
-  c.strokeStyle = '#7a3e2a'; c.lineWidth = 0.0008; c.lineCap = 'round';
-  c.beginPath(); let first = true;
-  for (let i = 10; i <= 20; i++) { const t = i / 20; const u = 1 - t; const p = bez(I, D1, D2, O, t); if (first) { c.moveTo(...p); first = false; } else c.lineTo(...p); }
-  c.stroke();
-  if (open > 0.4) {
-    c.strokeStyle = `rgba(175,95,72,${0.55 * open})`; c.lineWidth = 0.0006; c.beginPath(); first = true;
-    for (let i = 7; i <= 19; i++) { const t = i / 20; const p = bez(I, U1, U2, O, t); const y = p[1] + 0.0052 + 0.001 * e; if (first) { c.moveTo(p[0], y); first = false; } else c.lineTo(p[0], y); }
-    c.stroke();
+  // 上へ跳ねる毛先（目尻寄りに数本）
+  const spike = (p, dx, dy, w) => { const l = Math.hypot(dx, dy); c.beginPath(); c.moveTo(p[0] - dy / l * w, p[1] + dx / l * w); c.quadraticCurveTo(p[0] + dx * 0.55 + s * 0.0004, p[1] + dy * 0.4, p[0] + dx, p[1] + dy); c.quadraticCurveTo(p[0] + dx * 0.45 + s * 0.0006, p[1] + dy * 0.25, p[0] + dy / l * w, p[1] - dx / l * w); c.closePath(); c.fill(); };
+  const up = lerp(-0.7, 1, open);
+  for (const [k, l, w] of [[20, 0.0026, 0.0007], [25, 0.0034, 0.0008], [29, 0.0030, 0.0008], [33, 0.0034, 0.0008]]) { const p = open > 0.35 ? top[k] : bot[k]; spike(p, s * l * 0.85, l * 0.75 * up, w); }
+  // まつ毛の中の細い艶
+  c.strokeStyle = `rgba(176,112,72,${0.38 * open})`; c.lineWidth = 0.00035; c.lineCap = 'round';
+  for (const [a, b, h] of [[10, 17, 0.55], [14, 24, 0.75], [21, 30, 0.45]]) { c.beginPath(); for (let i = a; i <= b; i++) { const x = lerp(bot[i][0], top[i][0], h), y = lerp(bot[i][1], top[i][1], h); i === a ? c.moveTo(x, y) : c.lineTo(x, y); } c.stroke(); }
+  // 下まぶたの線（目尻寄りほど濃い）と短い下まつ毛
+  const dn = (a, b, w, col) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); for (let i = 0; i <= 10; i++) { const p = bez(I, D1, D2, O, lerp(a, b, i / 10)); i ? c.lineTo(...p) : c.moveTo(...p); } c.stroke(); };
+  dn(0.16, 0.86, 0.00045, `rgba(178,104,84,${0.55 * open})`); dn(0.36, 0.66, 0.0007, `rgba(120,56,38,${0.75 * open})`);
+  if (open > 0.4) { c.fillStyle = `rgba(96,42,28,${0.85 * open})`; for (const [t, l] of [[0.58, 0.0013], [0.70, 0.0018], [0.80, 0.0018]]) spike(bez(I, D1, D2, O, t), s * l * 0.75, -l * 0.8, 0.0003); }
+  // 二重の線：まつ毛の上に細く。目尻側へ少し離れる
+  if (open > 0.3) {
+    const q = (open - 0.3) / 0.7; c.strokeStyle = `rgba(168,84,64,${0.8 * q})`;
+    for (const [a, b, w] of [[4, 33, 0.00045], [9, 28, 0.0008]]) { c.lineWidth = w; c.beginPath(); for (let i = a; i <= b; i++) { const h = 0.0017 + 0.0006 * (i / N); const x = top[i][0] + nrm[i][0] * h, y = top[i][1] + nrm[i][1] * h; i === a ? c.moveTo(x, y) : c.lineTo(x, y); } c.stroke(); }
   }
-  // 眉
-  const by = cy + 0.0215 + 0.0055 * e;
-  c.strokeStyle = '#b0532a'; c.lineWidth = 0.0013;
-  c.beginPath(); c.moveTo(cx - s * 0.014, by - 0.0012 - 0.001 * e); c.quadraticCurveTo(cx + s * 0.001, by + 0.0032 + 0.0018 * e, cx + s * 0.0168, by - 0.0004); c.stroke();
+  // 眉：細く、両端へすぼめる
+  const by = cy + 0.0055 * e, b0 = P(-0.0165, 0.0198), b1 = P(-0.002, 0.0258), b2 = P(0.0172, 0.0212), B1 = [], B2 = [];
+  for (let i = 0; i <= 16; i++) { const t = i / 16, u = 1 - t, x = u * u * b0[0] + 2 * u * t * b1[0] + t * t * b2[0], y = u * u * b0[1] + 2 * u * t * b1[1] + t * t * b2[1] + by - cy + 0.0018 * e * Math.sin(Math.PI * t), h = 0.00075 * Math.pow(Math.sin(Math.PI * Math.pow(lerp(0.04, 1, t), 0.6)), 0.7); B1.push([x, y + h]); B2.push([x, y - h]); }
+  c.fillStyle = '#7a3c26'; c.beginPath(); B1.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); for (const p of B2.reverse()) c.lineTo(...p); c.closePath(); c.fill();
 }
+// 前髪が顔に落とす影（髪を作ったあとに makeBangShadow で作る）
+let bangShadow = null;
 function drawFace(open, e) {
-  const c = fctx; const SC = 1024 / 0.15;
-  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 1024, 1024);
+  const c = fctx, SC = faceCv.width / 0.15, soft = (x, y, rx, ry, col, a) => { c.save(); c.translate(x, y); c.scale(1, ry / rx); const g = c.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(0.5, `rgba(${col},${a * 0.5})`); g.addColorStop(1, `rgba(${col},0)`); c.fillStyle = g; c.fillRect(-rx, -rx, 2 * rx, 2 * rx); c.restore(); };
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, faceCv.width, faceCv.height);
   c.setTransform(SC, 0, 0, -SC, -FX0 * SC, FY1 * SC);
   // 頬の赤み
   for (const s of [-1, 1]) {
-    const g = c.createRadialGradient(s * 0.04, -0.046, 0, s * 0.04, -0.046, 0.014);
-    g.addColorStop(0, 'rgba(255,128,110,0.38)'); g.addColorStop(1, 'rgba(255,128,110,0)');
-    c.fillStyle = g; c.beginPath(); c.ellipse(s * 0.04, -0.046, 0.016, 0.0105, 0, 0, TAU); c.fill();
-    c.strokeStyle = 'rgba(228,104,92,0.32)'; c.lineWidth = 0.0006;
-    for (let k = -1; k <= 1; k++) { c.beginPath(); c.moveTo(s * 0.04 + k * 0.0042 + 0.0015, -0.0425); c.lineTo(s * 0.04 + k * 0.0042 - 0.0012, -0.0495); c.stroke(); }
+    const x = s * 0.039, y = EY - 0.0185;
+    soft(x, y, 0.019, 0.0125, '255,140,118', 0.34);
+    c.strokeStyle = 'rgba(240,140,118,0.20)'; c.lineWidth = 0.0004; c.lineCap = 'round';
+    for (let k = -2; k <= 2; k++) { c.beginPath(); c.moveTo(x + k * 0.0027 + 0.0014, y + 0.0032); c.lineTo(x + k * 0.0027 - 0.0012, y - 0.0028); c.stroke(); }
   }
+  if (bangShadow) { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(bangShadow, 0, 0, faceCv.width, faceCv.height); c.restore(); }
   drawEye(c, -1, open, e); drawEye(c, 1, open, e);
-  // 鼻
-  c.strokeStyle = 'rgba(212,132,112,0.85)'; c.lineWidth = 0.0009; c.lineCap = 'round';
-  c.beginPath(); c.moveTo(0.0013, -0.0465); c.lineTo(0.0002, -0.052); c.stroke();
+  // 鼻：小さな光と影だけ
+  soft(0.0016, -0.0572, 0.0052, 0.0044, '240,160,136', 0.34);
+  c.fillStyle = 'rgba(255,255,255,0.82)'; c.beginPath(); c.moveTo(-0.0009, -0.0492); c.quadraticCurveTo(-0.0033, -0.0522, -0.0015, -0.0546); c.quadraticCurveTo(0.0004, -0.0546, 0.0002, -0.0515); c.quadraticCurveTo(0.0, -0.0494, -0.0009, -0.0492); c.fill();
+  c.strokeStyle = 'rgba(158,78,60,0.9)'; c.lineWidth = 0.0006; c.lineCap = 'round'; c.beginPath(); c.moveTo(0.0005, -0.0562); c.lineTo(0.0010, -0.0585); c.stroke();
   // 口
-  const sm = 1 - sstep(0.3, 0.7, e), om = sstep(0.3, 0.7, e);
+  const sm = 1 - sstep(0.3, 0.7, e), om = sstep(0.3, 0.7, e), my = -0.0744;
   if (sm > 0) {
-    c.globalAlpha = sm; c.strokeStyle = '#8c3a2a'; c.lineWidth = 0.00115;
-    c.beginPath(); c.moveTo(-0.0078, -0.0728); c.bezierCurveTo(-0.004, -0.0772, 0.004, -0.0772, 0.0078, -0.0728); c.stroke();
-    c.lineWidth = 0.0007; c.beginPath(); c.moveTo(-0.0078, -0.0728); c.lineTo(-0.0088, -0.0718); c.moveTo(0.0078, -0.0728); c.lineTo(0.0088, -0.0718); c.stroke();
+    c.globalAlpha = sm;
+    // 唇の淡い赤み：線の下にふっくら、上は薄く
+    soft(0, my - 0.0021, 0.0098, 0.0034, '244,122,108', 0.62); soft(0, my + 0.0010, 0.0078, 0.0018, '244,140,124', 0.26);
+    soft(0, my - 0.0072, 0.0052, 0.0016, '232,150,130', 0.32);
+    c.fillStyle = 'rgba(255,255,255,0.6)'; c.beginPath(); c.ellipse(0.0010, my - 0.0023, 0.0016, 0.0004, 0.06, 0, TAU); c.fill();
+    // 平らな微笑み：中央は細く薄く、口角だけ少し上げて濃く
+    const M = [[-0.0115, my + 0.0006], [-0.0072, my - 0.0009], [-0.0022, my - 0.0003], [0, my - 0.0006]];
+    for (const s of [-1, 1]) for (let i = 0; i < 20; i++) {
+      const a = bez(...M, i / 20), b = bez(...M, (i + 1.15) / 20), t = i / 19;
+      c.strokeStyle = `rgba(${Math.round(lerp(112, 178, t))},${Math.round(lerp(40, 84, t))},${Math.round(lerp(30, 70, t))},${lerp(1, 0.72, t)})`; c.lineWidth = lerp(0.0011, 0.00055, sstep(0, 0.5, t));
+      c.beginPath(); c.moveTo(s * -a[0], a[1]); c.lineTo(s * -b[0], b[1]); c.stroke();
+    }
     c.globalAlpha = 1;
   }
   if (om > 0) {
-    const k = om;
-    c.fillStyle = '#7a2820'; c.beginPath(); c.ellipse(0, -0.0755, 0.0016 + 0.0028 * k, 0.0016 + 0.0042 * k, 0, 0, TAU); c.fill();
-    c.fillStyle = '#d4675c'; c.beginPath(); c.ellipse(0, -0.0755 - 0.0028 * k, 0.0024 * k, 0.0016 * k, 0, 0, TAU); c.fill();
-    c.strokeStyle = '#5a1a14'; c.lineWidth = 0.0007; c.beginPath(); c.ellipse(0, -0.0755, 0.0016 + 0.0028 * k, 0.0016 + 0.0042 * k, 0, 0, TAU); c.stroke();
+    const k = om, y = my - 0.0014;
+    c.fillStyle = '#7a2820'; c.beginPath(); c.ellipse(0, y, 0.0016 + 0.0032 * k, 0.0016 + 0.0042 * k, 0, 0, TAU); c.fill();
+    c.fillStyle = '#d4675c'; c.beginPath(); c.ellipse(0, y - 0.0028 * k, 0.0027 * k, 0.0016 * k, 0, 0, TAU); c.fill();
+    c.strokeStyle = '#6a241a'; c.lineWidth = 0.0007; c.beginPath(); c.ellipse(0, y, 0.0016 + 0.0032 * k, 0.0016 + 0.0042 * k, 0, 0, TAU); c.stroke();
   }
   faceTex.needsUpdate = true;
 }
@@ -1010,20 +1062,42 @@ class Dyn {
 const DYN = [];
 const dyn = (...a) => { const d = new Dyn(...a); DYN.push(d); return d; };
 
+const ellR = (rx, rz, s, c) => 1 / Math.sqrt((s * s) / (rx * rx) + (c * c) / (rz * rz));
+// ------------------------------------------------------------------
+//  ケープの静止形（髪の通り道を決めるのにも使う）
+// ------------------------------------------------------------------
+// 首から裾へなだらかに広がる釣鐘形。上から下へ、だいたい等間隔に並べる
+const CAPE_ROWS = [
+  { y: 1.414, rx: 0.05, rzf: 0.05, rzb: 0.048 }, { y: 1.397, rx: 0.08, rzf: 0.061, rzb: 0.06 }, { y: 1.374, rx: 0.11, rzf: 0.073, rzb: 0.073 },
+  { y: 1.349, rx: 0.1325, rzf: 0.085, rzb: 0.086 }, { y: 1.314, rx: 0.1485, rzf: 0.096, rzb: 0.097 }, { y: 1.278, rx: 0.166, rzf: 0.106, rzb: 0.107 },
+  { y: 1.242, rx: 0.1845, rzf: 0.114, rzb: 0.1165 }, { y: 1.21, rx: 0.2015, rzf: 0.1205, rzb: 0.124 }, { y: 1.178, rx: 0.216, rzf: 0.127, rzb: 0.131 },
+];
+const CAPE_G = { nu: 97, nv: 25 };
+const capeRow = (v) => { const L = levelAt(CAPE_ROWS, v * (CAPE_ROWS.length - 1)); return [L.y, L.rx, L.rzf, L.rzb]; };
+// u: 前の合わせ目（左）→背中→前の合わせ目（右）、v: 首→裾。裾はゆるく波打ち、前は少し短く、後ろは少し長い（chest空間）
+function capeRest(u, v) {
+  const to = lerp(0.25, 0.75, Math.pow(v, 0.8)), th = to + u * (TAU - 2 * to), c = Math.cos(th), s = Math.sin(th), bk = Math.abs(th - Math.PI);
+  const [y, rx, rzf, rzb] = capeRow(v), h = v * v;
+  const r = ellR(rx, c >= 0 ? rzf : rzb, s, c) * (1 + 0.052 * Math.cos(bk * 7) * Math.pow(v, 2));
+  const yy = y - (c >= 0 ? 0.012 : 0.02) * c * c * sstep(0.06, 0.5, v) * (1 - h) + h * ((c >= 0 ? 0.036 : -0.008) * c * c + 0.0035 * Math.cos(bk * 7 + 1.2));
+  return V3(s * r, yy - 1.19, -0.004 + c * r);
+}
+
 // ------------------------------------------------------------------
 //  髪
 // ------------------------------------------------------------------
 const HAIR_OL = 0x7a2c12;
 const CAPR = [0.074 * 1.2, 0.094 * 1.1, 0.084 * 1.15];
 {
-  const g = new THREE.SphereGeometry(1, 56, 40); const p = g.attributes.position;
+  const g = new THREE.SphereGeometry(1, 96, 72); const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const ux = p.getX(i), uy = p.getY(i), uz = p.getZ(i);
     let [x, y, z] = headShape(ux, uy, uz);
     x *= 1.2; y = y * 1.1 + 0.004; z *= 1.15;
     const face = sstep(0.12, 0.42, uz) * (1 - sstep(0.3, 0.62, uy));
     const low = 1 - sstep(-0.8, -0.5, uy);
-    const k = 1 - 0.32 * Math.max(face, low * 0.5);
+    const ear = sstep(0.2, 0.5, ux) * sstep(-0.32, -0.1, uz) * (1 - sstep(-0.24, -0.02, uy));   // 花の側は、耳のまわりの地肌を見せる
+    const k = 1 - 0.32 * Math.max(face, low * 0.5, ear);
     p.setXYZ(i, x * k, y * k, z * k);
   }
   g.computeVertexNormals();
@@ -1082,7 +1156,7 @@ const FRONT = [
   /* 中央：いちばん太い */ { c: [[-1, 104, 0, 3, 1], [1, 96, 3.5, 10], [2, 70, 6.5, 15], [2, 40, 7.5, 15.5], [4, 12, 7.5, 12], [6, -12, 7.5, 7], [12, -37, 7, 0.5]], n: 34 },
   /* 中央の左：下を通って左から右へ交わる */ { c: [[3, 103, -1, 3, 1], [13, 94, 1.5, 8], [23, 68, 3, 10], [24, 42, 3.5, 9.5], [19, 14, 4, 7], [10, -10, 4.5, 4], [-4, -27, 5, 0.5]], tone: 0.09, n: 32 },
   /* 左へ流す大きい束：目の外側を通る（右より少し短い） */ { c: [[2, 103, -2, 3, 1], [13, 101, 3, 8], [31, 87, 5, 12], [44, 57, 5.5, 13.5], [53, 18, 5.5, 11], [55, -16, 6, 8], [51, -40, 7, 4.6], [42, -55, 8, 0.6]], bank: -0.1, n: 36 },
-  /* 左の外側：花飾りの下を通る */ { c: [[6, 102, -3, 3, 1], [24, 95, 0, 8], [49, 70, 0, 11.5], [64, 30, 3, 12.5], [70, -4, 10, 8], [69, -21, 13.5, 4.2], [65, -39, 15.5, 0.4]], tone: 0.06, n: 34, lin: 0.7 },
+  /* 左の外側：花飾りの下を通る */ { c: [[6, 102, -3, 3, 1], [24, 95, 0, 8], [49, 70, 0, 11.5], [60, 30, 3, 12], [61, -4, 7, 7], [59, -23, 9.5, 4], [53, -42, 11, 0.4]], tone: 0.06, n: 34, lin: 0.7 },
   /* 左・下の層：左の開きの上をふさぐ */ { c: [[5, 101, -3, 3, 1], [21, 90, 0, 8], [33, 62, 1, 9], [36, 40, 2, 6.5], [34, 24, 2.5, 3.2], [29, 9, 3, 0.5]], tone: 0.13, n: 22 },
   // 割れた毛先：大きい束の途中から分かれて、別の向きへはねる
   { c: [[-50, 34, 5, 3], [-60, 4, 9, 6], [-63, -28, 10, 5], [-58, -56, 11, 2.8], [-46, -74, 11, 0.5]], tone: 0.02, n: 22, fork: 1 },
@@ -1095,20 +1169,56 @@ const FRONT = [
 ];
 FRONT.forEach((d, i) => headTaba(d.c.map(bangPoint), d.c.map(p => p[3]), { seed: 1 + i * 1.37, bank: d.bank, tone: d.tone, lin: d.lin, n: d.n ?? 26, sides: d.fine ? 8 : d.fork ? 14 : 22, dep: d.fine ? 0.6 : d.fork ? 0.42 : 0.36, line: d.fine ? 0.34 : d.fork ? 0.5 : 0.66 }));
 // 側頭部・耳前の束 S1〜S4（髪02）。こめかみから顔の横を通って、あごの高さまで。[方位角, 仰角, 浮き]
+const EAR = V3(0.0755, -0.0365, 0.010);   // 花の側の耳の中心（頭の中心から）
 const SIDE = [
   /* S1 右・こめかみ */ [[-0.88, 1.02, -0.004], [-1.12, 0.6, 0.005], [-1.28, 0.08, 0.013], [-1.33, -0.18, 0.021], [-1.33, -0.42, 0.031]],
   /* S2 右・耳前 */ [[-1.08, 0.94, -0.004], [-1.36, 0.45, 0.005], [-1.5, 0.0, 0.013], [-1.54, -0.34, 0.021], [-1.6, -0.62, 0.024]],
-  /* S3 左・こめかみ（リボンの垂れの内側を通す） */ [[0.92, 1.02, -0.004], [1.16, 0.62, 0.001], [1.3, 0.1, 0.0], [1.32, -0.45, 0.005], [1.26, -0.85, 0.013]],
-  /* S4 左・耳前（リボンの下） */ [[1.08, 0.94, -0.004], [1.36, 0.45, 0.004], [1.5, -0.1, 0.009], [1.5, -0.55, 0.014], [1.42, -0.92, 0.018]],
+  /* S3 左・こめかみ（リボンの垂れの内側を通す） */ [[0.9, 1.02, -0.004], [1.12, 0.6, 0.002], [1.12, 0.22, 0.002], [0.96, -0.08, 0.002], [0.82, -0.4, 0.004], [0.70, -0.76, 0.010]],
+  /* S4 左・耳の後ろ（リボンの下） */ [[1.08, 0.94, -0.004], [1.5, 0.5, 0.001], [2.0, 0.05, 0.0], [2.2, -0.35, 0.002], [2.25, -0.75, 0.006]],
+  /* S5 左・耳の前まで届く短い束 */ [[1.05, 1.0, -0.004], [1.36, 0.66, 0.002], [1.44, 0.4, 0.003], [1.4, 0.18, 0.003], [1.28, -0.02, 0.002], [1.12, -0.2, 0.001]],
+  /* S6 左・耳の上 */ [[1.2, 0.95, -0.004], [1.52, 0.55, 0.001], [1.63, 0.25, 0.002], [1.68, 0.0, 0.002], [1.66, -0.2, 0.001]],
 ];
-SIDE.forEach((c, i) => headTaba(c.map(([az, el, lf]) => scalp(az, el, lf).add(HC)), [[6, 12, 10.5, 5, 0.4], [6, 12.5, 10, 4.4, 0.4]][i % 2], { lin: 0.85, seed: 23 + i * 2.3, tone: 0.09, sw: 1.6, n: 26, line: 0.55 }));
+SIDE.forEach((c, i) => headTaba(c.map(([az, el, lf]) => scalp(az, el, lf).add(HC)), [[6, 12, 10.5, 5, 0.4], [6, 12.5, 10, 4.4, 0.4], [6, 13, 13, 9.5, 5.5, 0.4], [6, 12.5, 10, 4.4, 0.4], [5, 12, 12, 9, 5, 0.4], [5, 12, 11, 7, 0.5]][i], { lin: 0.85, seed: 23 + i * 2.3, tone: 0.09, sw: 1.6, n: 26, line: 0.55 }));
 MAT.hair.uniforms.uHead.value.makeTranslation(-HC.x, -HC.y, -HC.z);
 headHair.build(head, MAT.hair);
+// 前髪が額と頬に落とす影：頭に沿う束を正面から写し、少し下へずらして、ふちをぼかす（待機の形で1回だけ作る）
+function makeBangShadow() {
+  const W = 384, a = document.createElement('canvas'); a.width = a.height = W;
+  const g = a.getContext('2d'), k = W / 0.15, dx = 0.0012 - HC.x - FX0, dy = FY1 + HC.y + 0.0052;
+  g.strokeStyle = '#ffffff'; g.lineCap = 'round';
+  for (const L of headHair.locks) {
+    if (L.wn < 0.002) continue;                        // 細い毛は影を落とさない
+    for (let i = 1; i < L.n; i++) { const p = L.C[i - 1], q = L.C[i]; if (q.z - HC.z < 0.035) continue; g.lineWidth = Math.max(0.0004, L.W[i] * 1.9) * k; g.beginPath(); g.moveTo((p.x + dx) * k, (dy - p.y) * k); g.lineTo((q.x + dx) * k, (dy - q.y) * k); g.stroke(); }
+  }
+  // 少しずつずらした物を平均して、ふちをぼかす
+  bangShadow = document.createElement('canvas'); bangShadow.width = bangShadow.height = W; const f = bangShadow.getContext('2d'); f.globalCompositeOperation = 'lighter'; f.globalAlpha = 1 / 24;
+  for (let i = 0; i < 24; i++) { const r = 5.2 * Math.sqrt((i + 0.5) / 24), a0 = i * 2.4; f.drawImage(a, r * Math.cos(a0), r * Math.sin(a0)); }
+  f.globalCompositeOperation = 'source-in'; f.globalAlpha = 1; f.fillStyle = 'rgba(234,132,100,0.46)'; f.fillRect(0, 0, W, W);
+  ST.drawn[0] = -1;
+}
+// 花の側の耳。髪の間から少し見せる。u: 後ろ向き、v: 上向き、面は外側の前寄りを向く
+{
+  const NR = 18, NT = 48, pos = [], aS = [], idx = [];
+  for (let j = 0; j <= NR; j++) for (let i = 0; i <= NT; i++) {
+    const r = j / NR, a = i / NT * TAU, ca = Math.cos(a), sa = Math.sin(a);
+    // 外形：上は広く、耳たぶは細く前寄り
+    const lo = 0.5 - 0.5 * sa, w = lerp(0.0122, 0.0066, sstep(0.25, 1, lo)) * (ca < 0 ? 0.82 : 1), u = r * ca * w - 0.0042 * sstep(0.4, 1, lo) * r, v = r * sa * 0.0190;
+    const back = sstep(-0.75, -0.1, ca), rim = Math.exp(-(((r - 0.84) / 0.1) ** 2)) * back * sstep(-0.95, -0.35, sa), hole = Math.exp(-(((u + 0.002) / 0.0052) ** 2) - ((v + 0.003) / 0.0085) ** 2), fold = Math.exp(-(((r - 0.52) / 0.09) ** 2)) * sstep(-0.1, 0.5, ca) * sstep(-0.7, 0, sa);
+    pos.push(u, v, 0.0022 + 0.0024 * rim - 0.0042 * hole + 0.0013 * fold - 0.0040 * sstep(0.88, 1, r));
+    aS.push(0.3 + 1.5 * hole + 0.8 * Math.exp(-(((r - 0.68) / 0.09) ** 2)) * back * sstep(-0.6, 0, sa) - 0.1 * rim);
+  }
+  for (let j = 0; j < NR; j++) for (let i = 0; i < NT; i++) { const a = j * (NT + 1) + i, b = a + NT + 1; idx.push(a, b, b + 1, a, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.Float32BufferAttribute(aS, 1)); g.setIndex(idx); g.computeVertexNormals();
+  const n = V3(Math.cos(0.72), 0.06, Math.sin(0.72)).normalize(), vy = V3(0.05, 1, -0.10), vx = V3().crossVectors(vy, n).normalize(); vy.crossVectors(n, vx).normalize();
+  const ear = new THREE.Group(); head.add(ear); ear.position.copy(HC).add(EAR); ear.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(vx, vy, n));
+  const m = part(ear, g, MAT.ear, { ol: 0.8, olc: 0x9a5a48 }); m.name = 'ear';
+}
 
 // 長い髪（chest空間）。頭の動きは根元だけ追従、毛先はばねで遅れる
-const CH_Y = 1.19, HCc = V3(0, 0.35, 0);
+const CH_Y = 1.19, HCc = V3(0, 0.265 + HC.y * HEAD_S, 0);
+const onHead = (p) => p.multiplyScalar(HEAD_S).add(HCc);   // 頭の中心から見た点 → chest空間
 // 背中側の髪の土台面：ケープの外形（静止形と待機中の最大）から5〜10mm外側を通る。[高さ, 横の半径, 後ろの半径]
-const CURT = [[1.57, 0.066, 0.07], [1.5, 0.099, 0.108], [1.45, 0.121, 0.12], [1.41, 0.163, 0.13], [1.38, 0.208, 0.138], [1.345, 0.246, 0.147], [1.3, 0.274, 0.158], [1.25, 0.293, 0.167], [1.2, 0.304, 0.175], [1.1, 0.308, 0.182], [1.0, 0.31, 0.19], [0.9, 0.312, 0.202], [0.8, 0.316, 0.224], [0.68, 0.322, 0.254]];
+const CURT = [[1.57, 0.073, 0.077], [1.5, 0.107, 0.118], [1.45, 0.113, 0.1165], [1.41, 0.12, 0.114], [1.38, 0.131, 0.113], [1.345, 0.148, 0.115], [1.3, 0.171, 0.1205], [1.25, 0.195, 0.1295], [1.2, 0.218, 0.139], [1.1, 0.25, 0.151], [1.0, 0.268, 0.172], [0.9, 0.278, 0.19], [0.8, 0.286, 0.216], [0.68, 0.295, 0.25]];
 const curtain = (y) => { const r = smoothRow(CURT, y); return [r[1], r[2]]; };
 const CURT_P = 2.5;   // 断面は、肩の後ろの張りに沿うよう楕円より少し角ばらせる
 const _s0 = V3(), _s1 = V3();
@@ -1143,7 +1253,7 @@ function longPts(s, d) {
   const m = (a) => s > 0 ? a : TAU - a;
   const pts = [], P0 = d.path[0], n = V3(), b = V3();
   // 根元：頭皮の中から出て、頭の丸みに沿って耳の高さまで下り、そこから土台面へなめらかに移る
-  for (let k = 0; k <= 4; k++) { const t = k / 4; pts.push(scalp(m(lerp(d.root[0], lerp(d.root[0], P0[1], 0.6), t)), lerp(d.root[1], 0.02, t), lerp(-0.0035, 0.0005 + 0.7 * P0[2], sstep(0, 0.55, t))).add(HCc)); }
+  for (let k = 0; k <= 4; k++) { const t = k / 4; pts.push(onHead(scalp(m(lerp(d.root[0], lerp(d.root[0], P0[1], 0.6), t)), lerp(d.root[1], 0.02, t), lerp(-0.0035, 0.0005 + 0.7 * P0[2], sstep(0, 0.55, t))))); }
   const [amp, lam, ph, dir] = d.wave;
   for (let y = P0[0]; y >= d.tip - 1e-6; y -= 0.015) {
     const r = smoothRow(d.path, y), p = backSurf(m(r[1]), y, r[2], n);
@@ -1157,7 +1267,11 @@ function longPts(s, d) {
 // B は頭・体の表面に沿う水平な向きを中心線に直交させた物（外へ傾かないので、束の端が隣の層に沈まない）
 // front: 肩の前の束。断面をケープの肩の斜面に合わせて傾ける
 function fusaCenter(pts, n, front) {
-  const C = relax(new THREE.CatmullRomCurve3(pts, false, 'centripetal').getSpacedPoints(n - 1), 14);
+  // 節は毛先の側ほど細かく取る（巻きが角ばらないように）。U: 根元からの長さの割合
+  const cv = new THREE.CatmullRomCurve3(pts, false, 'centripetal'), U = [0]; cv.arcLengthDivisions = 400;
+  for (let i = 1; i < n; i++) U.push(U[i - 1] + 1 / (1 + 1.1 * sstep(0.45, 0.66, (i - 0.5) / (n - 1) * 1.12)));
+  for (let i = 1; i < n; i++) U[i] /= U[n - 1]; U[n - 1] = 1;
+  const C = relax(U.map(u => cv.getPointAt(u)), 14);
   const T = [], N = [], Bv = [], hd = V3();
   for (let i = 0; i < n; i++) {
     const t = V3().subVectors(C[Math.min(i + 1, n - 1)], C[Math.max(i - 1, 0)]).normalize();
@@ -1169,19 +1283,20 @@ function fusaCenter(pts, n, front) {
     const nn = V3().crossVectors(t, b).normalize(); if (nn.dot(o) < 0) nn.negate();
     T.push(t); N.push(nn); Bv.push(b);
   }
-  return { C, T, N, B: Bv };
+  return { C, T, N, B: Bv, U };
 }
 // 毛先の巻き：中心線の先頭 m 個の輪を写し、終わりの部分を丸く曲げる（断面の向きも一緒に回すので、巻きの途中で裏返らない）
 // end: [向き（0=幅の向き B, π/2=外向き N）, 角度, 長さの割合, 巻きの締まり, 先端のはね返し（逆向きの角度。S字の毛先になる）]
 function curlTip(F, m, end) {
   const C = F.C.slice(0, m).map(p => p.clone()), N = F.N.slice(0, m).map(p => p.clone()), B = F.B.slice(0, m).map(p => p.clone());
-  const i0 = Math.round((m - 1) * (1 - end[2])), k = m - 1 - i0, ds = C[i0].distanceTo(C[i0 - 1]), ang = (q) => end[1] * lerp(Math.pow(q, end[3] ?? 1.3), sstep(-0.05, 1.05, q), 0.6) - (end[4] ?? 0) * sstep(0.55, 1, q);   // 巻き始めはゆるく、途中で締まり、先でほどける
+  const U = F.U, u0 = U[m - 1] * (1 - end[2]); let i0 = 1; while (U[i0 + 1] < u0) i0++;
+  const D1 = F.C.map((p, i) => i ? p.distanceTo(F.C[i - 1]) : 0), fr = (i) => (U[i] - U[i0]) / (U[m - 1] - U[i0]), ang = (q) => end[1] * lerp(Math.pow(q, end[3] ?? 1.3), sstep(-0.05, 1.05, q), 0.6) - (end[4] ?? 0) * sstep(0.55, 1, q);   // 巻き始めはゆるく、途中で締まり、先でほどける
   const T0 = F.T[i0], N0 = N[i0].clone(), B0 = B[i0].clone(), p = C[i0].clone(), D = V3();
   const a0 = end[0].isVector3 ? Math.atan2(end[0].dot(N0), end[0].dot(B0)) : end[0];   // 向きは空間の方向（V3）でも指定できる
   const D0 = B0.clone().multiplyScalar(Math.cos(a0)).addScaledVector(N0, Math.sin(a0)), E0 = V3().crossVectors(T0, D0);
   const nd = N0.dot(D0), ne = N0.dot(E0), bd = B0.dot(D0), be = B0.dot(E0);
   for (let i = i0 + 1; i < m; i++) {
-    const a = ang((i - i0) / k), am = ang((i - i0 - 0.5) / k);
+    const a = ang(fr(i)), am = ang((fr(i) + fr(i - 1)) / 2), ds = D1[i];
     p.addScaledVector(T0, ds * Math.cos(am)).addScaledVector(D0, ds * Math.sin(am)); C[i].copy(p);
     D.copy(D0).multiplyScalar(Math.cos(a)).addScaledVector(T0, -Math.sin(a));
     N[i].copy(D).multiplyScalar(nd).addScaledVector(E0, ne); B[i].copy(D).multiplyScalar(bd).addScaledVector(E0, be);
@@ -1189,18 +1304,25 @@ function curlTip(F, m, end) {
   return { C, N, B };
 }
 const longHair = new HairMesh();
+// 静止形のケープと胸のフリルの、前から見ていちばん手前の面の奥行き（x>0 の側）。裾より下は裾の所の値のまま
+const _cf = []; for (let j = 0; j <= 48; j++) for (let i = 0; i <= 40; i++) { const p = capeRest(i / 80, j / 48); if (p.z > 0) _cf.push(p); }
+function frontRest(x, y) {
+  const Y = Math.max(y, 1.215) - CH_Y; let b = 1e9, z = 0;
+  for (const p of _cf) { const d = (p.x - x) ** 2 + (p.y - Y) ** 2; if (d < b) { b = d; z = p.z; } }
+  return Math.max(z, lerp(0.115, 0.06, sstep(0.055, 0.092, x)) * sstep(1.33, 1.27, y)) - 0.16 * Math.max(0, 1.2 - y);   // 裾より下は、腰へ向かって少しずつ体に近づける
+}
 // 1つの房。o.R: 房全体の半幅、o.D: 半奥行き。o.parts: 割れた束の並び（先頭が主役）
 //  len: 長さの割合、end: 毛先の巻き、s0: 割れ始め（0=根元 1=毛先）、w: [割れる前, 後] の半幅（房の半幅に対する割合）
 //  x, z: [割れる前, 後] の横・奥行きの位置（房の半幅・半奥行きに対する割合）、dep: 厚み÷幅、sway: 途中のゆらぎ
 function addFusa(pts, o) {
-  const n = o.n ?? 96, base = fusaCenter(pts, n, o.front), R = o.R, D = o.D ?? 0.4 * R;
-  const rec = { wHead: base.C.map(p => sstep(1.31, 1.49, p.y + CH_Y)), tp: base.C.map((_, i) => i / (n - 1)), n, front: o.front, sd: Math.sign(base.C[n - 1].x), inner: false, dyn: o.dyn, ph: o.ph ?? 0, flex: o.flex ?? 1, parts: [], X: [], N: [], half: [] };
+  const n = o.n ?? 104, base = fusaCenter(pts, n, o.front), R = o.R, D = o.D ?? 0.4 * R;
+  const rec = { wHead: base.C.map(p => sstep(1.31, 1.49, p.y + CH_Y)), tp: base.U.slice(), n, front: o.front, sd: Math.sign(base.C[n - 1].x), inner: false, dyn: o.dyn, ph: o.ph ?? 0, flex: o.flex ?? 1, parts: [], X: [], N: [], half: [] };
   o.parts.forEach((q, j) => {
-    const nj = Math.max(14, Math.round((n - 1) * (q.len ?? 1)) + 1), F = curlTip(base, nj, q.end), L = longHair.add(nj, q.sides ?? (j ? 14 : 22)), rest = [], O0 = [], seed = o.seed + j * 3.1;
+    let nj = n; while (nj > 14 && base.U[nj - 1] > (q.len ?? 1) + 1e-6) nj--; const F = curlTip(base, nj, q.end), L = longHair.add(nj, q.sides ?? (j ? 14 : 22)), rest = [], O0 = [], seed = o.seed + j * 3.1;
     L.seed = seed; L.wn = R * (q.w[1] + q.w[0]) / 2;
     for (let i = 0; i < nj; i++) {
-      const u = i / (n - 1), t = i / (nj - 1), y = base.C[i].y + CH_Y, flow = seed + u * 9;
-      const free = sstep(1.5, 1.3, y), sp = sstep(q.s0, q.s0 + 0.28, u), rt = lerp(o.root ?? 0.7, 1, free) * lerp(0.2, 1, sstep(0, o.grow ?? 0.05, t));
+      const u = base.U[i], t = u / base.U[nj - 1], y = base.C[i].y + CH_Y, flow = seed + u * 9;
+      const free = sstep(1.5, 1.3, y), sp = sstep(q.s0, q.s0 + 0.28, u), rt = lerp(o.root ?? 0.86, 1, free) * lerp(0.2, 1, sstep(0, o.grow ?? 0.05, t));
       const f = sstep(1 - q.end[2], 1, t);                                                               // 毛先の巻きの中
       // 太さ：毛先の近くまで太いまま、先だけ細くして丸く閉じる
       const tip = (1 - (q.thin ?? 0.56) * sstep(q.from ?? 0.52, 0.92, t) - (0.95 - (q.thin ?? 0.56)) * Math.pow(clamp((t - 0.84) / 0.16, 0, 1), 1.4)) * lerp(0.4, 1, Math.sqrt(1 - Math.pow(clamp((t - 0.965) / 0.035, 0, 1), 2)));
@@ -1226,52 +1348,58 @@ const split3 = (sd, s0, e, m, h, tw = 0.1, out = 0) => [
   { w: [0.42, 0.46], x: [0.42 * sd, 0.58 * sd], z: [-0.2, 0.22 + 0.5 * out], s0, len: m[0], end: m[1], dep: 0.46, sway: 0.06, twist: 0.2, tone: -0.02, thin: 0.42, from: 0.6 },
   ...(h ? [{ w: [0.2, 0.3], x: [-0.3 * sd, -0.56 * sd], z: [0.1, 0.72 + 0.4 * out], s0: s0 + 0.04, len: h[0], end: h[1], dep: 0.45, sway: 0.1, sides: 12, tone: -0.03, line: 0.46, thin: 0.4, from: 0.6 }] : []),
 ];
+// 裾の小さい巻き：主役の束の陰から分かれ、長さと巻く向きを変えて重なる
+const hemCurls = (s, L, s0, mir, out) => (L ?? []).map(([sd, len, x, w, end], k) => ({ w: [w * 0.8, w], x: [0.2 * sd * s, x * sd * s], z: [-0.2, (k % 2 ? 0.75 : 0.3) + 0.45 * out], s0: s0 + 0.03 * k, len, end: mir(end), dep: 0.45, sway: 0.07, twist: 0.18, tone: k % 2 ? -0.02 : 0.02, thin: 0.3, from: 0.72, line: 0.5 }));
 // 波の位相は、背中の中央から左右の端へ少しずつずらす（隣の房とは近い位相、左右の端どうしは鏡写しになる）
 const LONG = [
   /* A 横：肩の上から腕の後ろへ（L5/L8・B5/B6）。外側の層：腕より外へ張り出し、毛先を大きく外へ巻く */
-  { root: [1.62, 0.9], tip: 0.7, path: [[1.45, 1.84, 0.012], [1.36, 2.08, 0.028], [1.25, 2.08, 0.042], [1.1, 2.0, 0.052], [0.9, 1.97, 0.052]], R: 0.037, wave: [0.021, 0.225, HP2, 1.15], cut: [1, 0.42, [1.3, 4.0, 0.22], [0.88, [1.2, 2.5, 0.22, 1.2, 0.8]], [0.93, [1.5, 2.7, 0.2]], 0.2],
-    cutR: [1, 0.46, [1.15, 3.3, 0.23], [0.86, [0.8, 3.9, 0.22]], [0.95, [0.6, 2.3, 0.22, 1.2, 1.0]], 0.2] },
+  { root: [1.62, 0.9], tip: 0.74, path: [[1.45, 1.84, 0.012], [1.36, 2.08, 0.028], [1.25, 2.08, 0.042], [1.1, 2.0, 0.052], [0.9, 1.97, 0.052]], R: 0.037, wave: [0.021, 0.225, HP2, 1.15], cut: [1, 0.42, [1.3, 4.0, 0.2], [0.88, [1.2, 2.5, 0.2, 1.2, 0.8]], [0.93, [1.5, 2.7, 0.18]], 0.2],
+    cutR: [1, 0.46, [1.15, 3.3, 0.21], [0.86, [0.8, 3.9, 0.2]], [0.95, [0.6, 2.3, 0.2, 1.2, 1.0]], 0.2] },
   /* B 横後ろ（L9/L10）。内側の層 */
-  { root: [1.85, 1.12], tip: 0.7, path: [[1.45, 2.12, 0.007], [1.36, 2.32, 0.02], [1.25, 2.34, 0.026], [1.1, 2.3, 0.027], [0.85, 2.28, 0.03]], R: 0.037, tone: 0.07, wave: [0.013, 0.22, 1.25, 0.2], cut: [-1, 0.5, [2.85, 2.9, 0.25], [0.92, [0.1, 1.8, 0.22, 1.3, 1.0]], null, 0.1],
-    cutR: [-1, 0.46, [2.95, 2.5, 0.25], [0.9, [2.9, 2.0, 0.24, 1.3, 1.2]], null, 0.1] },
+  { root: [1.85, 1.12], tip: 0.78, path: [[1.45, 2.12, 0.007], [1.36, 2.32, 0.02], [1.25, 2.34, 0.026], [1.1, 2.3, 0.027], [0.85, 2.28, 0.03]], R: 0.037, tone: 0.07, wave: [0.013, 0.22, 1.25, 0.2], cut: [-1, 0.5, [2.85, 3.3, 0.17], [0.92, [0.1, 2.4, 0.15, 1.3, 0.8]], null, 0.1],
+    cutR: [-1, 0.46, [2.95, 2.8, 0.17], [0.9, [2.9, 2.6, 0.16, 1.3, 1.0]], null, 0.1],
+    ex: [[1, 0.93, 0.62, 0.36, [0.4, 2.6, 0.14, 1.3, 1.2]]], exR: [[1, 0.9, 0.6, 0.38, [0.7, 3.2, 0.14]]] },
   /* C 後ろ外側（L6/L7・B3/B4）。外側の層：毛先を大きく巻く */
-  { root: [2.1, 1.27], tip: 0.65, path: [[1.45, 2.38, 0.013], [1.36, 2.54, 0.04], [1.25, 2.57, 0.058], [1.1, 2.56, 0.061], [0.85, 2.56, 0.065]], R: 0.038, wave: [0.02, 0.235, 0.95, 0.35], cut: [-1, 0.38, [0.5, 3.8, 0.25], [0.88, [2.7, 2.7, 0.2]], [0.93, [0.7, 2.4, 0.2, 1.3, 0.8]], 0.18],
-    cutR: [-1, 0.42, [0.4, 2.9, 0.27, 1.2, 0.7], [0.92, [0.6, 3.8, 0.21]], [0.84, [2.6, 2.5, 0.2]], 0.18] },
+  { root: [2.1, 1.27], tip: 0.745, path: [[1.45, 2.38, 0.013], [1.36, 2.54, 0.04], [1.25, 2.57, 0.058], [1.1, 2.56, 0.061], [0.85, 2.56, 0.065]], R: 0.038, wave: [0.02, 0.235, 0.95, 0.35], cut: [-1, 0.38, [0.5, 3.7, 0.165], [0.9, [2.7, 3.0, 0.14]], [0.95, [0.7, 2.7, 0.13, 1.3, 0.7]], 0.18],
+    cutR: [-1, 0.42, [0.4, 3.1, 0.17, 1.2, 0.6], [0.93, [0.6, 3.7, 0.14]], [0.86, [2.6, 2.9, 0.13]], 0.18],
+    ex: [[1, 0.86, 0.66, 0.38, [2.8, 2.2, 0.16, 1.2, 1.5]], [1, 0.95, 0.3, 0.34, [2.5, 3.1, 0.13, 1.3, 0.4]]], exR: [[1, 0.9, 0.62, 0.36, [2.9, 2.9, 0.13, 1.3, 0.4]], [1, 0.97, 0.25, 0.36, [0.6, 1.9, 0.16, 1.2, 1.3]]] },
   /* D 後ろ（L12・B7）。内側の層 */
-  { root: [2.45, 1.37], tip: 0.61, path: [[1.45, 2.68, 0.007], [1.36, 2.78, 0.02], [1.25, 2.8, 0.026], [1.1, 2.8, 0.027], [0.85, 2.8, 0.03]], R: 0.038, tone: 0.07, wave: [0.014, 0.23, 0.6, 0.12], cut: [1, 0.52, [2.9, 3.3, 0.22], [0.88, [3.1, 2.0, 0.2, 1.3, 1.3]], null, 0.1],
-    cutR: [1, 0.48, [0.3, 2.7, 0.24, 1.3, 0.5], [0.9, [2.8, 3.2, 0.2]], null, 0.1] },
-  /* E 後ろ中央（L14/L16・B1/B2/B8）。外側の層。いちばん長い */
-  { root: [2.85, 1.43], tip: 0.54, path: [[1.45, 2.93, 0.013], [1.36, 2.965, 0.04], [1.25, 2.97, 0.058], [1.1, 2.975, 0.061], [0.85, 2.98, 0.065]], R: 0.039, wave: [0.015, 0.24, 0.25, 0.1], cut: [1, 0.46, [0.45, 3.6, 0.23], [0.87, [0.8, 2.7, 0.18]], null, 0.16],
-    cutR: [1, 0.5, [0.5, 2.6, 0.22, 1.2, 0.7], [0.92, [2.8, 3.6, 0.2]], null, 0.16] },
+  { root: [2.45, 1.37], tip: 0.69, path: [[1.45, 2.68, 0.007], [1.36, 2.78, 0.02], [1.25, 2.8, 0.026], [1.1, 2.8, 0.027], [0.85, 2.8, 0.03]], R: 0.038, tone: 0.07, wave: [0.014, 0.23, 0.6, 0.12], cut: [1, 0.52, [2.9, 3.4, 0.14], [0.9, [0.3, 3.0, 0.13]], null, 0.1],
+    cutR: [1, 0.48, [0.3, 3.0, 0.15, 1.3, 0.5], [0.93, [2.8, 3.4, 0.13]], null, 0.1],
+    ex: [[-1, 0.95, 0.6, 0.38, [0.2, 2.0, 0.16, 1.2, 1.4]], [-1, 0.86, 0.25, 0.36, [2.7, 3.2, 0.13, 1.3, 0.4]]], exR: [[-1, 0.9, 0.62, 0.4, [2.9, 2.3, 0.15, 1.3, 1.5]], [-1, 0.97, 0.3, 0.34, [0.5, 3.3, 0.13]]] },
+  /* E 後ろ中央（L14/L16・B1/B2/B8）。外側の層。いちばん長い。裾は小さめの巻きを重ねる */
+  { root: [2.85, 1.43], tip: 0.655, path: [[1.45, 2.93, 0.013], [1.36, 2.965, 0.04], [1.25, 2.97, 0.058], [1.1, 2.975, 0.061], [0.85, 2.98, 0.065]], R: 0.039, wave: [0.015, 0.24, 0.25, 0.1], cut: [1, 0.44, [0.45, 3.2, 0.15], [0.93, [2.7, 2.5, 0.15, 1.3, 1.2]], [0.88, [0.4, 3.4, 0.12]], 0.16],
+    cutR: [1, 0.48, [2.75, 2.7, 0.16, 1.2, 1.0], [0.9, [0.5, 3.2, 0.13]], [0.95, [0.8, 2.6, 0.13, 1.3, 0.7]], 0.16],
+    ex: [[1, 0.88, 0.78, 0.4, [0.5, 2.1, 0.15, 1.2, 1.5]], [-1, 0.83, 0.5, 0.38, [2.9, 3.2, 0.12]], [-1, 0.96, 0.12, 0.34, [2.6, 2.4, 0.14, 1.3, 1.3]]], exR: [[1, 0.84, 0.8, 0.38, [2.8, 3.1, 0.12]], [-1, 0.92, 0.45, 0.4, [2.95, 2.0, 0.15, 1.3, 1.4]], [-1, 0.87, 0.15, 0.36, [0.4, 3.3, 0.12]]] },
 ];
 // 細い後れ毛（片側3本）：腕より外へ張り出して大きくゆれる。太さ・長さ・巻きの大きさと向きを1本ずつ変え、ねじって太い所と細い所を作る
 const LOOSE = [
-  { root: [1.72, 0.66], tip: 0.7, path: [[1.45, 1.86, 0.018], [1.36, 2.1, 0.055], [1.25, 2.08, 0.084], [1.1, 2.0, 0.098], [0.9, 1.96, 0.096]], R: 0.0145, wave: [0.025, 0.235, HP2 + 0.35, 1.2], end: [1.1, 3.6, 0.23] },
-  { root: [1.69, 0.6], tip: 0.88, path: [[1.45, 1.83, 0.02], [1.36, 2.05, 0.062], [1.25, 2.02, 0.098], [1.1, 1.94, 0.114], [0.9, 1.92, 0.112]], R: 0.0115, wave: [0.022, 0.215, HP2 + 0.2, 1.25], end: [1.5, 4.6, 0.27] },
-  { root: [1.78, 0.72], tip: 0.79, path: [[1.45, 1.92, 0.016], [1.36, 2.18, 0.048], [1.25, 2.2, 0.074], [1.1, 2.14, 0.084], [0.9, 2.1, 0.086]], R: 0.018, wave: [0.022, 0.24, HP2 + 0.05, 1.05], end: [1.35, 3.3, 0.2] },
+  { root: [1.72, 0.66], tip: 0.7, path: [[1.45, 1.86, 0.018], [1.36, 2.1, 0.055], [1.25, 2.08, 0.084], [1.1, 2.0, 0.098], [0.9, 1.96, 0.096]], R: 0.0145, wave: [0.025, 0.235, HP2 + 0.35, 1.2], end: [1.1, 3.5, 0.19, 1.3, 0.3], endR: [1.0, 3.9, 0.18] },
+  { root: [1.69, 0.6], tip: 0.88, path: [[1.45, 1.83, 0.02], [1.36, 2.05, 0.062], [1.25, 2.02, 0.098], [1.1, 1.94, 0.114], [0.9, 1.92, 0.112]], R: 0.0115, wave: [0.022, 0.215, HP2 + 0.2, 1.25], end: [1.5, 3.4, 0.2, 1.3, 0.4], endR: [1.2, 3.0, 0.2, 1.2, 0.6] },
+  { root: [1.78, 0.72], tip: 0.79, path: [[1.45, 1.92, 0.016], [1.36, 2.18, 0.048], [1.25, 2.2, 0.074], [1.1, 2.14, 0.084], [0.9, 2.1, 0.086]], R: 0.018, wave: [0.022, 0.24, HP2 + 0.05, 1.05], end: [1.35, 3.1, 0.18, 1.3, 0.5], endR: [1.35, 3.7, 0.17] },
 ];
 for (const s of [1, -1]) {
-  const mir = (e) => s > 0 ? e : [Math.PI - e[0], e[1], e[2], e[3]];   // 巻きの向きも鏡写しにする
+  const mir = (e) => s > 0 ? e : [Math.PI - e[0], ...e.slice(1)];   // 巻きの向きも鏡写しにする
   const sd0 = s > 0 ? 0 : 50;
-  LONG.forEach((d, i) => { const [sd, s0, e, m, h, tw] = s > 0 ? d.cut : d.cutR; addFusa(longPts(s, d), { R: d.R, tone: d.tone, grow: 0.11, seed: sd0 + 2 + i * 2.7, ph: 0.5 * i + (s > 0 ? 0 : 0.3), dyn: dynHair[i % 3], parts: split3(sd * s, s0, mir(e), [m[0], mir(m[1])], h && [h[0], mir(h[1])], tw, i % 2 ? 0 : 1) }); });   // 割れ方と巻きは左右で変える
+  LONG.forEach((d, i) => { const [sd, s0, e, m, h, tw] = s > 0 ? d.cut : d.cutR; addFusa(longPts(s, d), { R: d.R, tone: d.tone, grow: 0.11, seed: sd0 + 2 + i * 2.7, ph: 0.5 * i + (s > 0 ? 0 : 0.3), dyn: dynHair[i % 3], parts: [...split3(sd * s, s0, mir(e), [m[0], mir(m[1])], h && [h[0], mir(h[1])], tw, i % 2 ? 0 : 1), ...hemCurls(s, s > 0 ? d.ex : d.exR, s0, mir, i % 2 ? 0 : 1)] }); });   // 割れ方と巻きは左右で変える
   // 奥の層の束（髪03の深部レイヤー）。内側の層のすき間を、すぐ内側でうめる
   [[2.14, 0.77, 1.1], [2.95, 0.74, 0.3]].forEach(([az, tip, ph], i) => {
     const d = { root: [az - 0.2, 0.9], tip, path: [[1.45, az - 0.15, 0.001], [1.36, az, 0.0095], [1.1, az, 0.011], [0.9, az, 0.011]], wave: [0.012, 0.225, ph, 0.1] };
     addFusa(longPts(s, d), { n: 56, R: 0.036, D: 0.006, tone: 0.27, seed: sd0 + 20 + i * 2, ph: 1.3 + i + s * 0.2, dyn: dynHair[(i + 1) % 3], parts: [{ w: [1, 1], x: [0, 0], z: [0, 0], s0: 0.5, end: mir([i ? 0.4 : 2.9, 2.3, 0.24]), dep: 0.17, twist: 0, sides: 18, line: 0.5 }] });
   });
-  LOOSE.forEach((d, i) => addFusa(longPts(s, d), { R: d.R, seed: sd0 + 30 + i * 1.9, ph: 0.3 + 0.3 * i + (s > 0 ? 0 : 0.3), dyn: dynHair[0], root: 0.7, parts: [{ w: [1, 1], x: [0, 0], z: [0, 0], s0: 0.5, end: mir(d.end), dep: 0.34, thin: 0.6, from: 0.35, twist: 0.75, sides: 14, line: 0.5 }] }));
-  const P = (x, y, z) => V3(s * x, y - CH_Y, z);
-  const hp = (az, el, ex) => capPoint(s * az, el, ex).add(HCc);
+  LOOSE.forEach((d, i) => addFusa(longPts(s, d), { R: d.R, seed: sd0 + 30 + i * 1.9, ph: 0.3 + 0.3 * i + (s > 0 ? 0 : 0.3), dyn: dynHair[0], root: 0.7, parts: [{ w: [1, 1], x: [0, 0], z: [0, 0], s0: 0.5, end: mir(s > 0 ? d.end : d.endR), dep: 0.34, thin: 0.6, from: 0.35, twist: 0.75, sides: 14, line: 0.5 }] }));
+  const P = (x, y, z) => V3(s * x, y - CH_Y, z), Q = (x, y, off) => P(x, y, frontRest(x, y) + off);   // Q: ケープ・胸の前の面から off だけ離れた点
+  const hp = (az, el, ex) => onHead(capPoint(s * az, el, ex));
   const swing = (pts, amp, lam) => { for (const p of pts) { frontNormal(p, _s0); p.addScaledVector(_s1.set(_s0.z, 0, -_s0.x).normalize(), s * amp * Math.sin((1.36 - p.y - CH_Y) / lam * TAU) * sstep(1.37, 1.24, p.y + CH_Y)); } return pts; };
   const IN = V3(-s, 0, 0), OUT = V3(s, 0, 0);   // 胸の前の毛先は、体の面に沿って内側・外側へ流す（前へ突き出さない）
   // 肩の前へ垂らす房（L2/L4・L13）：耳の後ろから肩の前を越え、ケープの表面の外側を胸の脇へ下りる
-  addFusa(swing(new THREE.CatmullRomCurve3([hp(1.4, 0.6, -0.004), hp(1.5, 0.12, 0.001), hp(1.42, -0.35, 0.008), P(0.11, 1.45, 0.036), P(0.126, 1.425, 0.066), P(0.137, 1.4, 0.09), P(0.146, 1.364, 0.113), P(0.153, 1.32, 0.13), P(0.159, 1.26, 0.14), P(0.164, 1.2, 0.147), P(0.162, 1.13, 0.147), P(0.155, 1.05, 0.145), P(0.15, 0.98, 0.145)], false, 'centripetal').getSpacedPoints(48), 0.014, 0.225),
-    { n: 64, front: true, R: 0.0262, D: 0.0105, seed: sd0 + 40, ph: 2.1 - s, dyn: dynHair[2], parts: split3(-s, 0.5, [IN, 1.35, 0.26, 1.3, 0.3], [0.88, [IN, 1.2, 0.22, 1.3, 1.1]]) });
+  addFusa(swing(new THREE.CatmullRomCurve3([...(s > 0 ? [hp(1.5, 0.6, -0.004), hp(1.92, 0.12, -0.002), hp(2.02, -0.3, 0.003), P(0.106, 1.462, 0.012), P(0.102, 1.42, 0.05)] : [hp(1.4, 0.6, -0.004), hp(1.5, 0.12, 0.001), hp(1.42, -0.35, 0.004), P(0.1, 1.45, 0.044), P(0.1, 1.42, 0.063)]), Q(0.099, 1.375, 0.02), Q(0.099, 1.34, 0.0185), Q(0.103, 1.3, 0.0185), Q(0.109, 1.25, 0.0185), Q(0.114, 1.2, 0.0185), Q(0.114, 1.15, 0.018), Q(0.11, 1.1, 0.017), Q(0.106, 1.065, 0.017)], false, 'centripetal').getSpacedPoints(48), 0.013, 0.225),
+    { n: 64, front: true, R: 0.0205, D: 0.0086, seed: sd0 + 40, ph: 2.1 - s, dyn: dynHair[2], parts: split3(-s, 0.5, [IN, 0.95, 0.24, 1.3, 0.35], [0.9, [IN, 0.75, 0.2, 1.3, 1.0]]) });
   // 顔まわりの垂れ毛 ×3（S5/S6, 髪02）：頬の横から胸の前をなめらかに通り、コルセットの上端あたりまで。左は花とリボンの内側を通す
   const L = s > 0;
-  [[[hp(L ? 0.55 : 0.5, 1.05, -0.003), hp(L ? 0.72 : 0.78, 0.55, 0.003), hp(L ? 0.84 : 0.93, 0.05, 0.006), hp(L ? 0.9 : 0.97, -0.4, 0.01), P(0.08, 1.445, 0.077), P(0.084, 1.41, 0.096), P(0.087, 1.385, 0.112), P(0.09, 1.355, 0.129), P(0.093, 1.32, 0.141), P(0.097, 1.27, 0.149), P(0.099, 1.22, 0.154), P(0.095, 1.17, 0.154)], 0.0115, 0.011, [V3(-s, 0, 0.3), 0.95, 0.22], 1, L ? 1 : 0.94],
-   [[hp(L ? 0.62 : 0.66, 1.0, -0.003), hp(L ? 0.8 : 0.92, 0.5, 0.003), hp(L ? 0.92 : 1.05, 0.0, 0.007), hp(L ? 0.98 : 1.08, -0.42, 0.01), P(0.092, 1.447, 0.064), P(0.099, 1.414, 0.086), P(0.104, 1.387, 0.1055), P(0.109, 1.356, 0.124), P(0.113, 1.32, 0.136), P(0.118, 1.27, 0.143), P(0.121, 1.2, 0.149), P(0.117, 1.14, 0.149)], 0.0122, 0.012, [V3(-s, 0, 0.3), 1.1, 0.26, 1.3, 1.2], 1, 1],
-   [[hp(L ? 0.7 : 0.82, 0.95, -0.003), hp(L ? 0.9 : 1.08, 0.45, 0.003), hp(L ? 1.0 : 1.2, -0.05, 0.007), hp(L ? 1.08 : 1.2, -0.46, 0.011), P(0.101, 1.447, 0.052), P(0.11, 1.415, 0.077), P(0.117, 1.389, 0.0975), P(0.123, 1.358, 0.1185), P(0.128, 1.32, 0.1335), P(0.133, 1.27, 0.139), P(0.137, 1.22, 0.143), P(0.133, 1.18, 0.143)], 0.0105, 0.011, [L ? IN : OUT, 0.8, 0.22, 1.2, 0.9], 2, L ? 0.92 : 1],
+  [[[...(L ? [hp(1.0, 0.95, -0.003), hp(1.4, 0.5, 0.002), hp(1.74, 0.05, 0.003), hp(1.84, -0.35, 0.002), P(0.082, 1.458, 0.028), P(0.075, 1.41, 0.074)] : [hp(0.5, 1.05, -0.003), hp(0.78, 0.55, 0.003), hp(0.93, 0.05, 0.006), hp(0.97, -0.4, 0.01), P(0.074, 1.445, 0.08), P(0.073, 1.41, 0.086)]), Q(0.071, 1.375, 0.021), Q(0.071, 1.34, 0.017), Q(0.073, 1.3, 0.016), Q(0.077, 1.25, 0.016), Q(0.077, 1.2, 0.016), Q(0.072, 1.16, 0.016)], 0.0115, 0.011, [IN, 0.8, 0.22, 1.3, 0.3], 1, L ? 1 : 0.94],
+   [[...(L ? [hp(1.1, 0.9, -0.003), hp(1.48, 0.48, 0.003), hp(1.8, 0.02, 0.005), hp(1.88, -0.38, 0.005), P(0.09, 1.458, 0.024), P(0.084, 1.412, 0.068)] : [hp(0.66, 1.0, -0.003), hp(0.92, 0.5, 0.003), hp(1.05, 0.0, 0.007), hp(1.08, -0.42, 0.01), P(0.084, 1.447, 0.07), P(0.082, 1.412, 0.079)]), Q(0.081, 1.375, 0.024), Q(0.081, 1.34, 0.02), Q(0.084, 1.3, 0.02), Q(0.089, 1.25, 0.021), Q(0.091, 1.2, 0.022), Q(0.086, 1.13, 0.021)], 0.0122, 0.012, [IN, 0.95, 0.26, 1.3, 1.1], 1, 1],
+   [[...(L ? [hp(1.2, 0.85, -0.003), hp(1.56, 0.45, 0.004), hp(1.9, 0.0, 0.003), hp(1.96, -0.4, 0.006), P(0.098, 1.458, 0.024), P(0.093, 1.415, 0.066)] : [hp(0.82, 0.95, -0.003), hp(1.08, 0.45, 0.003), hp(1.2, -0.05, 0.007), hp(1.2, -0.46, 0.011), P(0.093, 1.447, 0.062), P(0.092, 1.415, 0.075)]), Q(0.091, 1.375, 0.033), Q(0.092, 1.34, 0.0315), Q(0.096, 1.3, 0.0315), Q(0.102, 1.25, 0.032), Q(0.106, 1.21, 0.032), Q(0.103, 1.17, 0.031)], 0.0105, 0.011, [L ? IN : OUT, 0.8, 0.22, 1.2, 0.9], 2, L ? 0.92 : 1],
   ].forEach(([pts, w, amp, end, dy, len], i) => addFusa(swing(new THREE.CatmullRomCurve3(pts, false, 'centripetal').getSpacedPoints(55), amp, 0.22),
     { n: 56, front: true, R: w, seed: sd0 + 44 + i * 1.7, ph: [0.7 + s, 1.9 - s, 3.1 + s][i], dyn: dynHair[dy], root: 0.8, parts: [{ w: [1, 1], x: [0, 0], z: [0, 0], s0: 0.5, len, end, dep: 0.42, thin: 0.5, sides: 16, line: 0.6 }] }));
 }
@@ -1299,7 +1427,7 @@ const hairSheet = (() => {
 })();
 
 // ---- 衝突（chest空間のカプセル・箱）とスカート外形 ----
-const COLL = { caps: [0.08, 0.08, 0.064, 0.064, 0.034, 0.034, 0.078, 0.078].map(r => ({ a: V3(), b: V3(), r })), boxes: [] };
+const COLL = { caps: [[0.036, 0.068], [0.036, 0.068], [0.064, 0.044], [0.064, 0.044], [0.034, 0.034], [0.034, 0.034], [0.078, 0.078], [0.078, 0.078]].map(([r, r2]) => ({ a: V3(), b: V3(), r, r2 })), boxes: [] };
 const _cd = V3(), _cab = V3(), _ce = V3();
 function pushBoxes(p, extra) {
   for (const b of COLL.boxes) {
@@ -1334,7 +1462,6 @@ function skirtBase(yW) {
   const e = 1 - Math.pow(1 - v, 1.7);
   return [lerp(0.096, 0.31, e), lerp(0.082, 0.285, e), v];
 }
-const ellR = (rx, rz, s, c) => 1 / Math.sqrt((s * s) / (rx * rx) + (c * c) / (rz * rz));
 function skirtPush(p, extra) {
   _ce.copy(p).applyMatrix4(_ch2hip);
   const yW = _ce.y + 0.92; if (yW > 1.0) return;
@@ -1411,7 +1538,7 @@ function capsPush(p, extra, N) {
     _cab.subVectors(c.b, c.a); const l2 = _cab.lengthSq(); if (l2 < 1e-8) continue;
     const t = clamp(_cd.subVectors(p, c.a).dot(_cab) / l2, 0, 1);
     _cd.copy(c.a).addScaledVector(_cab, t); _cd.subVectors(p, _cd);
-    const r = c.r + extra, d2 = _cd.lengthSq(); if (d2 >= r * r) continue;
+    const r = lerp(c.r, c.r2, t) + extra, d2 = _cd.lengthSq(); if (d2 >= r * r) continue;
     _pn.copy(N).addScaledVector(_cab, -N.dot(_cab) / l2); const l = _pn.length();
     if (l < 0.3) _pn.copy(_cd).normalize(); else _pn.multiplyScalar(1 / l);
     const q = _cd.dot(_pn); p.addScaledVector(_pn, -q + Math.sqrt(Math.max(0, q * q - d2 + r * r)));
@@ -1441,7 +1568,25 @@ function pickSide(F) {
   }
   if (!hit) F.inner = false; else if (F.inner ? m[0] < m[1] * 0.6 : m[1] < m[0] * 0.8) F.inner = !F.inner;
 }
-const _D = new THREE.Matrix4(), _m1 = new THREE.Matrix4(), _hr0 = new THREE.Matrix4().makeTranslation(HC.x - HCc.x, HC.y - HCc.y, HC.z - HCc.z), _dq = new THREE.Quaternion(); let _hairT = 0;   // _hr0: 静止形の chest空間 → head空間
+// 肩の前の束の仕上げ：束の断面の中心と両端がケープの面より手前に来るまで前へ出す。前後の輪へは、折れて見えない傾きで広げる
+function liftFront(F, up, down) {
+  const n = F.n, M = F.parts[0].L, Z = F.lift ??= new Float32Array(n), g = F.lg ??= new Float32Array(n); let any = false;
+  for (let i = 0; i < n; i++) {
+    g[i] = 0; if (F.wHead[i] > 0.5) continue;
+    for (const { L } of F.parts) {
+      if (L.n <= i) continue; const c = L.C[i], o = L.O[i], w = L.W[i], T = L.T[i]; _x.copy(F.X[i]).addScaledVector(o, -F.X[i].dot(o)).normalize();
+      for (let e = -1; e <= 1; e++) { const x = c.x + _x.x * e * w, y = c.y + _x.y * e * w, z = frontDepth(x, y); if (z > -0.5) g[i] = Math.max(g[i], z + (e ? 0.003 : T + 0.004) - c.z - _x.z * e * w); }
+    }
+    if (g[i] > 0) any = true;
+  }
+  if (any) {
+    for (let i = 1; i < n; i++) g[i] = Math.max(g[i], g[i - 1] - 0.22 * M.C[i].distanceTo(M.C[i - 1]));
+    for (let i = n - 2; i >= 0; i--) g[i] = Math.max(g[i], g[i + 1] - 0.22 * M.C[i].distanceTo(M.C[i + 1]));
+    for (let r = 0; r < 5; r++) for (let i = 1, a = g[0]; i < n - 1; i++) { const x = g[i]; g[i] = (a + 2 * x + g[i + 1]) / 4; a = x; }
+  }
+  for (let i = 0; i < n; i++) { Z[i] += (g[i] - Z[i]) * (g[i] > Z[i] ? up : down); if (Z[i] > 1e-5) for (const { L } of F.parts) if (L.n > i) L.C[i].z += Z[i] * (1 - sstep(0.2, 0.5, F.wHead[i])); }
+}
+const _D = new THREE.Matrix4(), _m1 = new THREE.Matrix4(), _hr0 = new THREE.Matrix4().makeTranslation(HC.x, HC.y, HC.z).multiply(new THREE.Matrix4().makeScale(1 / HEAD_S, 1 / HEAD_S, 1 / HEAD_S)).multiply(new THREE.Matrix4().makeTranslation(-HCc.x, -HCc.y, -HCc.z)), _dq = new THREE.Quaternion(); let _hairT = 0;   // _hr0: 静止形の chest空間 → head空間
 const _hp = V3(), _hq = V3(), _fd = V3(), _fp = V3(), _fm = V3();
 function updateHair(t) {
   _m1.copy(_chInv).multiply(head.matrixWorld);
@@ -1502,7 +1647,9 @@ function updateHair(t) {
         for (const { L } of F.parts) if (L.n > i) { const o = L.O[i], k = Math.abs(A[i]); o.lerp(_hg.set(A[i], 0, 1).normalize(), Math.min(0.85, k * 1.6)).normalize(); }
       }
     }
-    for (const { L } of F.parts) { for (let i = 0; i < L.n; i++) L.C[i].add(D[i]); L.update(); }
+    for (const { L } of F.parts) for (let i = 0; i < L.n; i++) L.C[i].add(D[i]);
+    if (F.front) liftFront(F, first ? 1 : fast, first ? 1 : slow);
+    for (const { L } of F.parts) L.update();
   }
   longHair.flush();
   const S = hairSheet, P = S.G.P, d = dynHair[1];
@@ -1598,7 +1745,7 @@ makeFlower(neck, 0.03, { flat: 0.8 }).position.set(0, 0.012, 0.056);
 
 // ---- 胸元：フリルのジャボ＋黒いクラバット ----
 function chestFront(yL, x) { // chest空間の前面z
-  const T = [[0.19, 0.05, 0.07], [0.155, 0.072, 0.122], [0.1, 0.098, 0.12], [0.05, 0.106, 0.113], [0.0, 0.088, 0.098], [-0.06, 0.07, 0.084]];
+  const T = [[0.19, 0.05, 0.062], [0.155, 0.072, 0.094], [0.1, 0.098, 0.0965], [0.05, 0.106, 0.094], [0.0, 0.088, 0.082], [-0.06, 0.07, 0.071]];
   let a = T[0], b = T[T.length - 1];
   for (let i = 0; i < T.length - 1; i++) if (yL <= T[i][0] && yL >= T[i + 1][0]) { a = T[i]; b = T[i + 1]; }
   const t = clamp((a[0] - yL) / ((a[0] - b[0]) || 1), 0, 1); const rz = lerp(a[1], b[1], t), rx = lerp(a[2], b[2], t);
@@ -1626,50 +1773,35 @@ for (const [y0, w, h, f] of [[0.186, 0.075, 0.042, 4.5], [0.16, 0.092, 0.046, 5.
 }
 
 // ---- ケープ（金縁） ----
-const CAPE_ROWS = [[0.0, 1.42, 0.054, 0.052, 0.05], [0.15, 1.407, 0.118, 0.086, 0.086], [0.3, 1.386, 0.182, 0.115, 0.118], [0.45, 1.355, 0.222, 0.132, 0.137], [0.7, 1.285, 0.243, 0.148, 0.151], [1.0, 1.195, 0.25, 0.157, 0.161]];
-function capeRow(v) {
-  for (let i = 0; i < CAPE_ROWS.length - 1; i++) {
-    const a = CAPE_ROWS[i], b = CAPE_ROWS[i + 1];
-    if (v <= b[0]) { const t = (v - a[0]) / (b[0] - a[0]); const s = t * t * (3 - 2 * t) * 0.35 + t * 0.65; return [lerp(a[1], b[1], t), lerp(a[2], b[2], s), lerp(a[3], b[3], s), lerp(a[4], b[4], s)]; }
-  }
-  return CAPE_ROWS[CAPE_ROWS.length - 1].slice(1);
-}
 const cape = (() => {
-  const nu = 64, nv = 16; const S = new SolidGrid(nu, nv, 0.0055);
+  const { nu, nv } = CAPE_G; const S = new SolidGrid(nu, nv, 0.0055);
   const rest = new Float32Array(nu * nv * 3), wv = new Float32Array(nu * nv);
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-    const u = i / (nu - 1), v = j / (nv - 1);
-    const to = lerp(0.2, 0.6, Math.pow(v, 0.8));
-    const th = to + u * (TAU - 2 * to);
-    const [y, rx, rzf, rzb] = capeRow(v);
-    const c = Math.cos(th), s = Math.sin(th);
-    const fold = 1 + 0.045 * Math.sin(th * 9 + 0.4) * Math.pow(v, 1.5);
-    const r = ellR(rx, c >= 0 ? rzf : rzb, s, c) * fold;
-    // 肩から前後へなで下ろす（側面から見て箱型にならないよう、前後を少し下げて丸みを出す）
-    const drop = (c >= 0 ? 0.012 : 0.03) * c * c * sstep(0.06, 0.5, v) * (1 - 0.55 * sstep(0.7, 1, v));
-    const yy = y - drop + (j === nv - 1 || v > 0.8 ? 0.026 * Math.pow(c, 2) * sstep(0.8, 1, v) : 0);
-    const q = (j * nu + i) * 3; rest[q] = s * r; rest[q + 1] = yy - CH_Y; rest[q + 2] = -0.004 + c * r;
-    wv[j * nu + i] = v;
+    const v = j / (nv - 1), p = capeRest(i / (nu - 1), v); rest.set([p.x, p.y, p.z], (j * nu + i) * 3); wv[j * nu + i] = v;
   }
   part(chest, S.geo, trimMat('ivory', [0.0065, 0.0065, 0, 0.04]), { ol: 1, cull: false });
   return { S, rest, wv, nu, nv };
 })();
 const dynCape = dyn(chest, 70, 9, 0.45, 50, 7);
-const SH_L = V3(0.155, 0.155, -0.005), SH_R = V3(-0.155, 0.155, -0.005);
+const SH_L = V3(SHX, SHY, -0.005), SH_R = V3(-SHX, SHY, -0.005);
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qI = new THREE.Quaternion(), _qs = new THREE.Quaternion(), _cv = V3();
 const CAPE_PIVOT = V3(0, 0.22, 0);
+// 腕を下ろした待機の時の上腕の向き。静止形のケープはこの時の形で、そこからの振れの分だけ腕に付いて動く
+const ARM_REST = [V3(0, -1, 0), V3(0, -1, 0)], _ad = V3();
+const armDir = (a, out) => { a.sh.getWorldQuaternion(_qs).premultiply(_qi); return out.set(0, -1, 0).applyQuaternion(_qs); };
+function bindCape() { chest.getWorldQuaternion(_qi); _qi.invert(); armDir(armL, ARM_REST[0]); armDir(armR, ARM_REST[1]); }
 function updateCape(t) {
   chest.getWorldQuaternion(_qi); _qi.invert();
-  armL.sh.getWorldQuaternion(_qa).premultiply(_qi);
-  armR.sh.getWorldQuaternion(_qb).premultiply(_qi);
+  const zL = armDir(armL, _ad).z; _qa.setFromUnitVectors(ARM_REST[0], _ad);
+  const zR = armDir(armR, _ad).z; _qb.setFromUnitVectors(ARM_REST[1], _ad);
   // 本を持たない左腕が後ろへ振れたときはケープの追従を弱める（後ろ髪へめり込むのを防ぐ）
-  const kL = 1 - clamp(-_cv.set(0, -1, 0).applyQuaternion(_qa).z * 2.2, 0, 0.6);
-  const kR = 1 - clamp(-_cv.set(0, -1, 0).applyQuaternion(_qb).z * 2.2, 0, 0.6);
+  const kL = 1 - clamp(-zL * 2.2, 0, 0.6);
+  const kR = 1 - clamp(-zR * 2.2, 0, 0.6);
   const { S, rest, wv } = cape; const P = S.P;
   for (let k = 0; k < wv.length; k++) {
     _cv.set(rest[k * 3], rest[k * 3 + 1], rest[k * 3 + 2]); const v = wv[k];
     const x = _cv.x;
-    const wl = sstep(0.04, 0.2, x) * sstep(0.15, 0.55, v), wr = sstep(0.04, 0.2, -x) * sstep(0.15, 0.55, v);
+    const wl = sstep(0.03, 0.15, x) * sstep(0.15, 0.55, v), wr = sstep(0.03, 0.15, -x) * sstep(0.15, 0.55, v);
     if (wl > 0.001) { _qs.slerpQuaternions(_qI, _qa, wl * 0.92 * kL); _cv.sub(SH_L).applyQuaternion(_qs).add(SH_L); }
     if (wr > 0.001) { _qs.slerpQuaternions(_qI, _qb, wr * 0.92 * kR); _cv.sub(SH_R).applyQuaternion(_qs).add(SH_R); }
     const w = Math.pow(v, 1.5);
@@ -1790,7 +1922,7 @@ const ORN = { ribbons: [] };
   const fp = capPoint(0.98, 0.55, 0.014).add(HC); fl.position.copy(fp);
   fl.quaternion.setFromUnitVectors(V3(0, 0, 1), V3(0.78, 0.3, 0.55).normalize());
   const og = new THREE.Group(); head.add(og);
-  const bp = capPoint(1.3, 0.2, 0.014).add(HC); og.position.copy(bp);
+  const bp = capPoint(1.76, 0.2, 0.026).add(HC); og.position.copy(bp);
   // 蝶結びの面を前寄りに向け、正面・斜めから輪が見えるようにする（輪は頭の外側へ上下に開く）
   const n = V3(Math.sin(0.7), 0.04, Math.cos(0.7)).normalize(); const up = V3(0, 1, 0);
   const xa = up.clone().cross(n).normalize(); const ya = n.clone().cross(xa);
@@ -1848,13 +1980,13 @@ function updateOrnament(t) {
 // コルセットの金の鎖・輪・房（spine空間, 原点 y1.02）
 function corsetFrontZ(yL, x) {
   const rzf = yL > 0.07 ? lerp(0.074, 0.083, (yL - 0.07) / 0.05) : lerp(0.074, 0.077, (0.07 - yL) / 0.05);
-  const rx = yL > 0.07 ? lerp(0.087, 0.096, (yL - 0.07) / 0.05) : lerp(0.087, 0.092, (0.07 - yL) / 0.05);
+  const rx = yL > 0.07 ? lerp(0.0725, 0.079, (yL - 0.07) / 0.05) : lerp(0.0725, 0.079, (0.07 - yL) / 0.05);
   return rzf * Math.sqrt(Math.max(0.02, 1 - (x / (rx + 0.004)) * (x / (rx + 0.004))));
 }
-const RING_P = V3(0.07, 0.03, 0);
+const RING_P = V3(0.06, 0.03, 0);
 {
   RING_P.z = corsetFrontZ(RING_P.y, RING_P.x) + 0.012;
-  const A = V3(-0.084, 0.05, 0), B = RING_P.clone();
+  const A = V3(-0.071, 0.05, 0), B = RING_P.clone();
   const N = 26; const pts = [];
   for (let i = 0; i <= N; i++) {
     const t = i / N; const x = lerp(A.x, B.x - 0.018, t);
@@ -2021,6 +2153,7 @@ function solveArm(arm, T, pole, F, B) {
 const K = { root: 0, hips: 4, spine: 7, chest: 10, neck: 13, head: 16, legL: 19, legR: 23, shL: 27, shR: 28, aL: 29, aR: 57, eye: 85 };
 const NP = 86;
 const HP = {
+  fold: [0.16, 0.22, 0.12, 0.18, 0.25, 0.13, 0.2, 0.28, 0.14, 0.24, 0.32, 0.16, 0.3, 0.2, 0.12, 0.12],
   relax: [0.2, 0.32, 0.22, 0.25, 0.36, 0.24, 0.3, 0.42, 0.26, 0.36, 0.48, 0.28, 0.25, 0.15, 0.1, 0.3],
   open: [0.03, 0.05, 0.03, 0.02, 0.04, 0.02, 0.03, 0.05, 0.03, 0.05, 0.07, 0.04, -0.15, 0.0, 0.0, 1.0],
   book: [0.3, 1.45, 0.45, 0.32, 1.42, 0.42, 0.34, 1.36, 0.38, 0.4, 1.3, 0.34, 0.15, 0.2, 0.1, 0.22],
@@ -2033,12 +2166,12 @@ function armSet(a, i, w, pole, F, B, hand) { sv(a, i, ...w); sv(a, i + 3, ...pol
 const BOOK_A = 0.3;
 function bookArm(a, t, lift = 0, inward = 0) {
   const br = 0.004 * Math.sin(t * TAU / 4.2);
-  armSet(a, K.aR, [-0.1 + inward, -0.072 + lift + br, 0.122], [-0.3, -1, -0.42], [Math.sin(BOOK_A), 0, Math.cos(BOOK_A)], [0, -1, 0.05], HP.book);
+  armSet(a, K.aR, [-0.095 + inward, -0.098 + lift + br, 0.142], [-0.3, -1, -0.42], [Math.sin(BOOK_A), 0, Math.cos(BOOK_A)], [0, -1, 0.05], HP.book);
 }
 // 本を持たない右腕：体の横に自然に下ろす（左腕の待機と左右対称）
 function restArmR(a, t) {
   const s = Math.sin(t * 0.5);
-  armSet(a, K.aR, [-0.262 + 0.006 * s, -0.318, 0.03 + 0.01 * Math.sin(t * 0.7 + 1.3)], [-0.4, 0, -1], [-0.12, -1, 0.06], [-1, 0.05, -0.15], HP.relax);
+  armSet(a, K.aR, [-0.243 + 0.006 * s, -0.314, 0.03 + 0.01 * Math.sin(t * 0.7 + 1.3)], [-0.1, 0, -1], [-0.32, -1, 0.06], [-1, 0.05, -0.15], HP.relax);
 }
 function baseIdle(a, t) {
   const sw = Math.sin(t * 0.5), br = Math.sin(t * TAU / 4.2);
@@ -2055,7 +2188,7 @@ const POSEFN = {
   idle(a, t) {
     baseIdle(a, t); restArmR(a, t);
     const s = Math.sin(t * 0.5);
-    armSet(a, K.aL, [0.262 + 0.006 * s, -0.318, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.4, 0, -1], [0.12, -1, 0.06], [1, 0.05, -0.15], HP.relax);
+    armSet(a, K.aL, [0.243 + 0.006 * s, -0.314, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.1, 0, -1], [0.32, -1, 0.06], [1, 0.05, -0.15], HP.relax);
   },
   wave(a, t) {
     baseIdle(a, t); restArmR(a, t);
@@ -2076,8 +2209,8 @@ const POSEFN = {
       a.set([hx, 0, kn, -(hx + kn) * 0.8 + 0.05 * Math.max(0, -Math.cos(p))], k);
     }
     a[K.shL] = a[K.shR] = 0;
-    armSet(a, K.aR, [-0.255, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph)], [-0.4, 0, -1], [-0.1, -1, 0.1 + 0.4 * Math.sin(ph)], [-1, 0.05, -0.15], HP.relax);
-    armSet(a, K.aL, [0.255, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph + Math.PI)], [0.4, 0, -1], [0.1, -1, 0.1 + 0.4 * Math.sin(ph + Math.PI)], [1, 0.05, -0.15], HP.relax);
+    armSet(a, K.aR, [-0.232, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph)], [-0.4, 0, -1], [-0.1, -1, 0.1 + 0.4 * Math.sin(ph)], [-1, 0.05, -0.15], HP.relax);
+    armSet(a, K.aL, [0.232, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph + Math.PI)], [0.4, 0, -1], [0.1, -1, 0.1 + 0.4 * Math.sin(ph + Math.PI)], [1, 0.05, -0.15], HP.relax);
   },
   surprise(a, t, tau) {
     baseIdle(a, t); restArmR(a, t);
@@ -2097,8 +2230,8 @@ const POSEFN = {
     sv(a, K.neck, 0.08, 0, 0); sv(a, K.head, 0.16, 0, 0.04);
     a.set([-0.06, -0.01, 0.04, 0], K.legL); a.set([-0.06, 0.01, 0.04, 0], K.legR);
     // 本は持たないので、両手を体の前（下腹の前）でそろえる
-    armSet(a, K.aL, [0.06, -0.2, 0.19], [0.6, -0.2, -1], [-0.3, -1, 0.2], [1, 0.05, 0.2], HP.relax);
-    armSet(a, K.aR, [-0.06, -0.2, 0.19], [-0.6, -0.2, -1], [0.3, -1, 0.2], [-1, 0.05, 0.2], HP.relax);
+    armSet(a, K.aL, [0.078, -0.192, 0.205], [0.75, -0.15, -1], [-0.86, -0.5, 0.06], [-0.05, 0.2, 1], HP.fold);
+    armSet(a, K.aR, [-0.078, -0.186, 0.236], [-0.75, -0.15, -1], [0.86, -0.5, -0.02], [0.05, 0.2, 1], HP.fold);
     a[K.eye] = 0.88;
   },
   // 確認中：右手で本を胸の前に持ち、うつむき気味に目を落として時々小さくうなずく
@@ -2108,7 +2241,7 @@ const POSEFN = {
     sv(a, K.neck, 0.07, 0, 0);
     sv(a, K.head, 0.15 + 0.05 * nod + 0.01 * Math.sin(t * 0.7), -0.09 + 0.02 * Math.sin(t * 0.29), 0.04);
     const s = Math.sin(t * 0.5);
-    armSet(a, K.aL, [0.262 + 0.006 * s, -0.318, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.4, 0, -1], [0.12, -1, 0.06], [1, 0.05, -0.15], HP.relax);
+    armSet(a, K.aL, [0.243 + 0.006 * s, -0.314, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.1, 0, -1], [0.32, -1, 0.06], [1, 0.05, -0.15], HP.relax);
   },
 };
 const _bf = V3(), _bp = V3();
@@ -2141,7 +2274,7 @@ function applyBody(p) {
   const drop = (LL1 + LL2) - Math.max(legLen(p[K.legL], p[K.legL + 2]), legLen(p[K.legR], p[K.legR + 2]));
   root.position.set(p[K.root], p[K.root + 1] - drop, p[K.root + 2]);
   root.rotation.y = p[K.root + 3];
-  armL.sh.position.y = 0.155 + p[K.shL]; armR.sh.position.y = 0.155 + p[K.shR];
+  armL.sh.position.y = SHY + p[K.shL]; armR.sh.position.y = SHY + p[K.shR];
 }
 function setPose(name) {
   if (!POSEFN[name] || ST.pose === name) return;
@@ -2188,7 +2321,7 @@ function animate(dt, t) {
   // 二次運動
   for (const d of DYN) d.update(dt);
   updateColliders();
-  updateCape(t); updateSkirts(t, ST.w.walk); updateHair(t); updateOrnament(t); updateRibbon(dt);
+  updateCape(t); updateSkirts(t, ST.w.walk); updateHair(t); if (!bangShadow) makeBangShadow(); updateOrnament(t); updateRibbon(dt);
   tassel.rotation.set(clamp(-dynTassel.off.z * 14 + dynTassel.w.x, -0.7, 0.7), 0, clamp(dynTassel.off.x * 14 + dynTassel.w.z + 0.03 * Math.sin(t * 1.3), -0.7, 0.7));
   // 表情とまばたき
   ST.exprCur += (ST.expr - ST.exprCur) * (1 - Math.exp(-dt * 9));
@@ -2200,6 +2333,8 @@ function animate(dt, t) {
   const open = clamp((1 - ST.blink) * (1 - PP[K.eye]), 0, 1), e = ST.exprCur;
   if (Math.abs(open - ST.drawn[0]) > 0.015 || Math.abs(e - ST.drawn[1]) > 0.008) { drawFace(open, e); ST.drawn[0] = open; ST.drawn[1] = e; }
 }
+// 待機の姿勢でケープの基準の向きを取る
+POSEFN.idle(PP, 0); applyBody(PP); root.updateMatrixWorld(true); armFrom(armR, K.aR); armFrom(armL, K.aL); bindCape();
 // URLハッシュでの初期状態（確認用）
 if (HASH.pose && POSEFN[HASH.pose]) { setPose(HASH.pose); for (const n of POSES) ST.w[n] = n === HASH.pose ? 1 : 0; ST.since[HASH.pose] = -10; }
 if (HASH.expr === 'surprise') setExpr(1);
