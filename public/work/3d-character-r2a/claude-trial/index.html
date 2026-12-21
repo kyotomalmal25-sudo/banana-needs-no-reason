@@ -932,7 +932,7 @@ function capPoint(az, el, extra = 0) {
   const ce = Math.cos(el);
   return V3(ce * Math.sin(az) * (CAPR[0] + extra), Math.sin(el) * (CAPR[1] + extra) + 0.004, ce * Math.cos(az) * (CAPR[2] + extra));
 }
-const HAIR = { head: [], long: [], sheets: [] };
+const HAIR = { head: [], long: [], sheets: [], fusa: [] };
 const dynHead = dyn(head, 70, 9, 0.3);
 // 頭皮の上の点（後頭部は頭の形に合わせて少し深く）
 const scalp = (az, el, lift) => { const p = capPoint(az, el, lift); if (p.z < 0) p.z *= 1.05; return p; };
@@ -1041,34 +1041,17 @@ function addLongLock(pts, o) {
   const rec = { L, rest, wHead, tp, dyn: o.dyn || dynHair[0], ph: o.ph || 0, flex: o.flex ?? 1, len };
   HAIR.long.push(rec); return rec;
 }
-// 後ろ髪のカーテン
-function backLock(az, yTip, layer, o = {}) {
-  const pts = [];
-  const el0 = o.el0 ?? 0.95, elN = o.elN ?? -0.35;
-  for (let i = 0; i <= 4; i++) pts.push(capPoint(az, lerp(el0, elN, i / 4), 0.004 + layer * 0.006).add(HCc));
-  const y0 = pts[pts.length - 1].y + CH_Y;
-  const ph = o.ph ?? az * 7.3;
-  const amp = o.amp ?? 0.022;
-  for (let y = y0 - 0.06; y > yTip; y -= 0.03) {
-    const d = y0 - y;
-    const [rx, rz] = curtain(y); const k = 1 + layer * 0.07 + (o.rk || 0);
-    const wave = amp * Math.sin(d * 22 + ph) * sstep(0.02, 0.2, d) * (0.7 + 0.6 * d);
-    const a = az + (o.drift || 0) * sstep(0, 0.35, d) + wave / Math.max(rx, 0.12);
-    const r2 = 1 + 0.085 * Math.sin(d * 11 + ph * 1.7) * sstep(0, 0.25, d);
-    pts.push(V3(Math.sin(a) * rx * k * r2, y - CH_Y, -0.01 + Math.cos(a) * rz * k * r2));
-  }
-  const side = Math.sign(Math.sin(az)) || 1;
-  return addLongLock(pts, Object.assign({ curl: [side * 0.018 * (o.cs ?? 1), -0.012], ph, dyn: dynHair[Math.floor(rnd() * 3)] }, o));
-}
-// 長い髪：房（ふさ）を単位にする。左右それぞれ後ろ7房＋肩の前1房（L1〜L16, 髪04）。後頭部の重なりは B1〜B8（髪03）に合わせる
-// 1つの房は、同じ中心の経路を共有する4〜5本の細い毛で作る（毛どうしのずれは毛の太さ程度まで）。房の面はなめらかにし、毛先の最後だけ割る
+// 長い髪：房（ふさ）を単位にする。後ろは左右それぞれ5房（太い房を重ねる, 髪04）＋肩の前1房。後頭部の重なりは B1〜B8（髪03）
+// 1つの房は、同じ中心線を共有する細い毛で作る。毛ごとの違いは「中心線からの横方向のオフセット」と長さだけ
+// （波の位相・振幅・波長は房の中で完全に同じ。オフセットは波打つ中心線の法線方向に取るので、毛同士は平行のまま交差しない）
 // root: 頭皮上の根元 [方位角, 仰角]、path: [方位角, 高さ(world y), 半径の上乗せ] の点列（左側の値。右側は鏡写し）
-// tip: 毛先の高さ、ws: 房を作る毛1本の半幅、amp/k: ゆるいS字ウェーブの振幅と波数
+// tip: 毛先の高さ、ws: 房を作る毛1本の半幅、cyc: 房の長さあたりの波の数（1〜2周期まで）
 // end: 毛先 [向き, 角度]（in=内巻き out=外ハネ）。角度の大きい物（外側の房の一部）だけ、最後の約20%で強めに巻く（髪05）
 function longPts(s, d, v) {
   const m = (a) => s > 0 ? a : TAU - a;
   const pts = [], P0 = d.path[0], last = d.path.length - 1;
-  const a0 = d.root[0] + (v.da ?? 0), lift = (P0[2] > 0.03 ? 0.006 : 0.003) + (v.lf ?? 0);
+  // 頭皮からの浮きは層ごとに変える（外側の層ほど高く）。重なった房の根元が食い込まずに上下に重なる
+  const a0 = d.root[0] + (v.da ?? 0), lift = 0.002 + 0.09 * clamp(P0[2] + (v.rk ?? 0), 0, 0.06) + (v.lf ?? 0);
   // 根元：つむじ側から頭皮の上を這って首の高さへ
   for (let k = 0; k <= 4; k++) pts.push(scalp(m(lerp(a0, P0[0], 0.5 * k / 4)), lerp(d.root[1], -0.35, k / 4), lift).add(HCc));
   const lv = V3(), rv = V3(), yEnd = d.tip + (v.dy ?? 0);
@@ -1076,29 +1059,31 @@ function longPts(s, d, v) {
     let k = 0; while (k < last - 1 && y < d.path[k + 1][1]) k++;
     const A = d.path[k], B = d.path[k + 1];
     const f = clamp((A[1] - y) / (A[1] - B[1]), 0, 1);
-    const az = lerp(A[0], B[0], f), rk = lerp(A[2], B[2], f), a = m(az), dd = P0[1] - y;
+    const az = lerp(A[0], B[0], f), rk = lerp(A[2], B[2], f) + (v.rk ?? 0), a = m(az), dd = P0[1] - y;
     const [rx, rz] = curtain(y);
     rv.set(Math.sin(a), 0, Math.cos(a));
     lv.set(s * Math.cos(az) * rx, 0, -Math.sin(az) * rz).normalize();   // 背中の中央へ向かう向きが正
-    // ゆるいS字ウェーブ：肩より下で、毛先ほど少し大きく。前後は横と同じ位相で少し添えるだけ（バネ状にねじらない）
-    const env = sstep(0.06, 0.4, dd) * (0.5 + 0.9 * dd), wv = v.amp * env * Math.sin(dd * v.k + v.ph);
+    // ゆるいS字ウェーブ：上の方はほぼまっすぐ、肩より下でゆるく1回ほど。前後は横と同じ位相で少し添えるだけ（バネ状にねじらない）
+    const env = sstep(0.12, 0.45, dd) * (0.6 + 0.8 * dd), wv = v.amp * env * Math.sin(dd * v.k + v.ph);
     const lat = wv + (v.l0 ?? 0) + (v.sl ?? 0) * sstep(0.1, 0.6, dd);
     const rad = 0.3 * wv + (v.r ?? 0);
     pts.push(V3(Math.sin(a) * rx * (1 + rk), y - CH_Y, -0.01 + Math.cos(a) * rz * (1 + rk)).addScaledVector(lv, lat).addScaledVector(rv, rad));
   }
   return pts;
 }
-// 房の中心線：弧長で等間隔に取り、外向きの面の向き N と幅の向き B を求める
+// 房の中心線：弧長で等間隔に取り、幅の向き B（波打つ中心線の法線）と外向きの面の向き N を求める
+// B は頭・体の表面に沿う水平な向きを中心線に直交させた物（外へ傾かないので、房の端の毛が隣の層に沈まない）
 // end の角度だけ、最後の約20%で中心線ごと曲げる（面の向きも一緒に回すので、巻きの途中で断面が裏返らない）
 function fusaCenter(pts, n, end) {
   const C = new THREE.CatmullRomCurve3(pts, false, 'centripetal').getSpacedPoints(n - 1);
-  const T = [], N = [], hd = V3();
+  const T = [], N = [], Bv = [], hd = V3();
   for (let i = 0; i < n; i++) {
     const t = V3().subVectors(C[Math.min(i + 1, n - 1)], C[Math.max(i - 1, 0)]).normalize();
     const o = V3(C[i].x, 0, C[i].z + 0.01).normalize();
     o.lerp(hd.copy(C[i]).sub(HCc).normalize(), sstep(0.23, 0.31, C[i].y));   // 頭の上では頭の中心から外向き
-    o.addScaledVector(t, -o.dot(t)).normalize();
-    T.push(t); N.push(o);
+    const b = V3(-o.z, 0, o.x).normalize(); b.addScaledVector(t, -b.dot(t)).normalize();
+    const nn = V3().crossVectors(t, b).normalize(); if (nn.dot(o) < 0) nn.negate();
+    T.push(t); N.push(nn); Bv.push(b);
   }
   if (end && end[1] > 0) {
     const sg = end[0] === 'in' ? -1 : 1, ang = end[1];
@@ -1110,77 +1095,81 @@ function fusaCenter(pts, n, end) {
       C[i].copy(p);
       T[i] = T0.clone().multiplyScalar(Math.cos(a)).addScaledVector(N0, sg * Math.sin(a));
       N[i] = N0.clone().multiplyScalar(Math.cos(a)).addScaledVector(T0, -sg * Math.sin(a));
+      Bv[i] = Bv[i0].clone();   // 巻きは T と N の面の中で回るので、幅の向きは変わらない
     }
   }
-  return { C, N, B: T.map((t, i) => V3().crossVectors(N[i], t).normalize()) };
+  return { C, N, B: Bv };
 }
-// 房を作る毛の並び：[幅方向のずれ（毛の半幅単位）, 面からの浮き, 長さの割合]。真ん中の毛を少し浮かせて房を丸く見せる
-const FUSA5 = [[-2, 0, 0.87], [-1, 0.0008, 0.95], [0, 0.0016, 1], [1, 0.0008, 0.92], [2, 0, 0.84]];
-const FUSA4 = [[-1.5, 0, 0.9], [-0.5, 0.0012, 1], [0.5, 0.0012, 0.95], [1.5, 0, 0.86]];
-// 房の毛はみな同じ揺れ（dyn・位相・根元からの割合）で動くので、房ごとまとまって揺れる
+// 房を作る毛の並び：[中心線からの横方向のオフセット（毛の半幅単位）, 長さの割合]。隣の毛とは半幅ずつ重ねて、房の面をなめらかにする
+const FUSA7 = [[-3, 0.86], [-2, 0.93], [-1, 0.97], [0, 1], [1, 0.95], [2, 0.9], [3, 0.84]];
+const FUSA4 = [[-1.5, 0.9], [-0.5, 1], [0.5, 0.95], [1.5, 0.86]];
 function addFusa(F, o) {
-  const { C, N, B } = F, n = C.length, ws = o.ws, th = o.th ?? 0.0026;
-  for (const [sl, r, lf] of o.strands ?? FUSA5) {
+  const { C, N, B } = F, n = C.length, ws = o.ws, th = o.th ?? 0.0021;
+  const rec = { C: C.map(p => p.clone()), wHead: C.map(p => 1 - sstep(1.33, 1.45, p.y + CH_Y)), tp: C.map((_, i) => i / (n - 1)),
+    dyn: o.dyn, ph: o.ph ?? 0, flex: o.flex ?? 1, strands: [] };
+  const list = o.strands ?? FUSA7, smax = Math.max(...list.map(q => Math.abs(q[0])));
+  for (const [sl, lf] of list) {
     const nj = Math.max(8, Math.round((n - 1) * lf) + 1);
-    const L = new Lock(nj, 8), rest = [], wHead = [], tp = [];
+    const L = new Lock(nj, 8), rest = [];
     for (let i = 0; i < nj; i++) {
       const u = i / (n - 1), t = i / (nj - 1);
-      const tf = (1 - 0.35 * sstep(0.1, 0.9, u)) * (0.75 + 0.25 * sstep(0, 0.15, u));   // 房の幅：下へ向かって少し細く
+      const tf = (1 - 0.25 * sstep(0.1, 0.9, u)) * (0.75 + 0.25 * sstep(0, 0.15, u));   // 房の幅：根元でまとまり、下へ向かって少しだけ細く
       const tip = Math.pow(1 - sstep(0.6, 1, t), 0.7);                               // 毛1本ずつの毛先の尖り
-      const lat = sl * ws * tf * (0.5 + 0.5 * sstep(0, 0.18, u)) * (1 + 0.6 * sstep(0.72, 1, u));   // 根元でまとまり、毛先で少し割れる
-      const p = C[i].clone().addScaledVector(B[i], lat).addScaledVector(N[i], r);
-      rest.push(p); tp.push(u); wHead.push(1 - sstep(1.33, 1.45, p.y + CH_Y));
+      const lat = sl * ws * tf * (0.35 + 0.65 * sstep(0.05, 0.35, u));                 // 横方向のオフセットだけ（どの毛も同じ割合で変わる）
+      rest.push(C[i].clone().addScaledVector(B[i], lat));
       L.O[i].copy(N[i]);
       L.W[i] = ws * tf * tip + 0.0003;
-      L.T[i] = th * (0.5 + 0.5 * tf) * Math.sqrt(tip) + 0.0003;
+      L.T[i] = th * (0.5 + 0.5 * tf) * (0.4 + 0.6 * sstep(0.08, 0.45, u)) * Math.sqrt(tip) + 0.0003;   // 頭皮〜うなじでは薄く
     }
-    part(chest, L.geo, o.mat || MAT.hair, { ol: o.ol ?? (Math.abs(sl) >= 1.5 ? 0.9 : 0.6), olc: HAIR_OL, cull: false });
-    HAIR.long.push({ L, rest, wHead, tp, dyn: o.dyn, ph: o.ph ?? 0, flex: o.flex ?? 1 });
+    part(chest, L.geo, o.mat || MAT.hair, { ol: o.ol ?? (Math.abs(sl) === smax ? 0.9 : 0.6), olc: HAIR_OL, cull: false });   // 輪郭線は房の両端の毛を太く
+    rec.strands.push({ L, rest });
   }
+  HAIR.fusa.push(rec); return rec;
 }
 const LONG = [
-  /* 横：肩の上から腕の後ろへ（L5・B5/B6）。外側：毛先を強めに外へ巻く */
-  { root: [1.62, 0.72], tip: 0.9, path: [[1.86, 1.44, 0.04], [1.95, 1.3, 0.05], [1.98, 1.1, 0.1], [2.0, 0.9, 0.16]], ws: 0.0062, amp: 0.008, k: 17.6, end: ['out', 2.6] },
-  /* 横後ろ（L8/L9） */
-  { root: [1.84, 0.85], tip: 0.86, path: [[2.06, 1.44, 0.0], [2.12, 1.3, 0.0], [2.14, 1.1, 0.04], [2.16, 0.9, 0.1]], ws: 0.0065, amp: 0.0087, k: 18.4, end: ['in', 0.6] },
-  /* 後ろ外側（L10・B5）。外側：毛先を強めに内へ巻く */
-  { root: [2.08, 0.95], tip: 0.83, path: [[2.28, 1.44, 0.06], [2.32, 1.3, 0.06], [2.34, 1.1, 0.07], [2.38, 0.9, 0.09]], ws: 0.0065, amp: 0.008, k: 16.8, end: ['in', 2.8] },
-  /* 後ろ（L6/L7・B3/B4） */
-  { root: [2.34, 1.02], tip: 0.81, path: [[2.5, 1.44, 0.0], [2.52, 1.3, 0.0], [2.54, 1.1, 0.01], [2.56, 0.9, 0.03]], ws: 0.0068, amp: 0.0087, k: 18, end: ['out', 0.5] },
-  /* 後ろ内側（L12・B7） */
-  { root: [2.6, 1.06], tip: 0.79, path: [[2.72, 1.44, 0.06], [2.72, 1.3, 0.06], [2.74, 1.1, 0.06], [2.76, 0.9, 0.07]], ws: 0.0068, amp: 0.008, k: 17.2, end: ['in', 0.7] },
-  /* 後ろ中央寄り（L14・B1） */
-  { root: [2.84, 1.1], tip: 0.78, path: [[2.9, 1.44, 0.0], [2.92, 1.3, 0.0], [2.92, 1.1, 0.01], [2.9, 0.9, 0.02]], ws: 0.0068, amp: 0.0087, k: 18.4, end: ['in', 0.5] },
-  /* 後ろ中央（L16・B2/B8） */
-  { root: [3.06, 1.12], tip: 0.77, path: [[3.06, 1.44, 0.05], [3.06, 1.3, 0.05], [3.04, 1.1, 0.05], [3.02, 0.9, 0.06]], ws: 0.0065, amp: 0.008, k: 17.6, end: ['out', 0.6] },
+  /* A 横：肩の上から腕の後ろへ（L5/L8・B5/B6）。外側の層：毛先を強めに外へ巻く */
+  { root: [1.72, 0.7], tip: 0.9, path: [[1.9, 1.44, 0.04], [1.98, 1.3, 0.05], [2.02, 1.1, 0.1], [2.04, 0.9, 0.15]], ws: 0.0075, cyc: 1.2, end: ['out', 2.6] },
+  /* B 横後ろ（L9/L10）。内側の層 */
+  { root: [1.94, 0.88], tip: 0.85, path: [[2.18, 1.44, -0.006], [2.22, 1.3, -0.003], [2.25, 1.1, 0.03], [2.28, 0.9, 0.07]], ws: 0.008, cyc: 1.3, end: ['in', 0.6] },
+  /* C 後ろ外側（L6/L7・B3/B4）。外側の層：毛先を強めに内へ巻く */
+  { root: [2.24, 0.98], tip: 0.82, path: [[2.46, 1.44, 0.06], [2.48, 1.3, 0.06], [2.5, 1.1, 0.07], [2.53, 0.9, 0.09]], ws: 0.0082, cyc: 1.25, end: ['in', 2.8] },
+  /* D 後ろ（L12・B7）。内側の層 */
+  { root: [2.52, 1.05], tip: 0.79, path: [[2.76, 1.44, -0.015], [2.78, 1.3, -0.008], [2.8, 1.1, 0.01], [2.82, 0.9, 0.03]], ws: 0.0082, cyc: 1.35, end: ['out', 0.5] },
+  /* E 後ろ中央（L14/L16・B1/B2/B8）。左右の房が重なるので、右側は1段内側（rkR）に置いて食い込ませない */
+  { root: [2.86, 1.1], tip: 0.77, path: [[3.04, 1.44, 0.07], [3.04, 1.3, 0.065], [3.03, 1.1, 0.06], [3.02, 0.9, 0.065]], ws: 0.008, cyc: 1.3, end: ['in', 0.6], rkR: -0.045 },
 ];
-// 外側にだけ出る細い後れ毛（片側6本）。外側の層の房（b）の上に重ねる。l0/sl: 横のずれ、r: 房の面からの浮き、dy: 毛先の高さのずれ
+const WAVE_AMP = 0.006;
+// 外側にだけ出る細い後れ毛（片側6本）。外側の層の房（b）の縁に沿わせ、同じ波で平行に流して外へ少しずつ離す（房の毛とも後れ毛どうしとも交差させない）
+// e: 房の縁の向き（-1=体の前寄りの縁, 1=背中の中央寄りの縁）、dl: 縁からの距離（後れ毛どうしは1.1cm以上あける）、sl: 下へ向かって外へ離れる量
+// r: 房の面からの浮き、dy: 毛先の高さのずれ
 const LOOSE = [
-  { b: 0, da: 0.06, lf: 0.005, l0: -0.012, sl: -0.01, r: 0.008, dy: 0.06, end: ['out', 1.2] },
-  { b: 0, da: -0.04, lf: 0.005, l0: 0.01, sl: 0.012, r: 0.009, dy: -0.03, end: ['in', 0.9] },
-  { b: 2, da: 0.05, lf: 0.005, l0: -0.014, sl: -0.008, r: 0.008, dy: 0.04, end: ['out', 0.9] },
-  { b: 2, da: -0.05, lf: 0.005, l0: 0.016, sl: 0.01, r: 0.009, dy: -0.02, end: ['in', 1.1] },
-  { b: 4, da: 0.04, lf: 0.005, l0: 0.014, sl: -0.012, r: 0.008, dy: 0.05, end: ['out', 0.8] },
-  { b: 6, da: -0.04, lf: 0.005, l0: -0.016, sl: 0.008, r: 0.008, dy: 0.02, end: ['in', 0.7] },
+  { b: 0, e: -1, dl: 0.003, sl: 0.006, r: 0.004, dy: 0.06, end: ['out', 1.2] },
+  { b: 0, e: -1, dl: 0.014, sl: 0.012, r: 0.005, dy: -0.02, end: ['out', 0.8] },
+  { b: 0, e: -1, dl: 0.025, sl: 0.018, r: 0.006, dy: 0.1, end: ['out', 1.0] },
+  { b: 0, e: 1, dl: 0.003, sl: 0.004, r: 0.005, dy: 0.03, end: ['in', 0.9] },
+  { b: 2, e: -1, dl: 0.003, sl: 0.006, r: 0.004, dy: 0.05, end: ['out', 0.9] },
+  { b: 2, e: -1, dl: 0.014, sl: 0.01, r: 0.005, dy: -0.01, end: ['in', 1.1] },
 ];
 for (const s of [1, -1]) {
+  const sph = s > 0 ? 0 : 0.3;
+  const waveOf = (d, i) => ({ amp: WAVE_AMP, k: TAU * d.cyc / (1.44 - d.tip), ph: 0.5 * i + sph, rk: s < 0 ? (d.rkR ?? 0) : 0 });
   LONG.forEach((d, i) => {
-    const ph = i * 1.37 + (s > 0 ? 0 : 0.9);
-    addFusa(fusaCenter(longPts(s, d, { amp: d.amp, k: d.k, ph }), 56, [d.end[0], d.end[1] * (s > 0 ? 1 : 0.9)]),
-      { ws: d.ws, ph, dyn: dynHair[i % 3] });
+    const wv = waveOf(d, i);
+    addFusa(fusaCenter(longPts(s, d, wv), 56, [d.end[0], d.end[1] * (s > 0 ? 1 : 0.9)]), { ws: d.ws, ph: wv.ph, dyn: dynHair[i % 3] });
   });
-  // 奥の層の房（髪03の深部レイヤー）。根元は頭皮の中に隠し、首の高さから出す
-  [[2.3, 0.86], [2.85, 0.83]].forEach(([az, tip], i) => {
-    const ph = 2.5 + i * 1.7 + (s > 0 ? 0 : 1.1);
-    const d = { root: [az - 0.15, 0.9], tip, path: [[az, 1.44, -0.035], [az + 0.02, 1.2, -0.035], [az + 0.03, 0.9, -0.03]] };
-    addFusa(fusaCenter(longPts(s, d, { amp: 0.0055, k: 16, ph, lf: -0.011 }), 52, ['in', 0.4]),
-      { ws: 0.0068, th: 0.0024, ph, dyn: dynHair[(i + 1) % 3], mat: MAT.hairIn, ol: 0.6, strands: FUSA4 });
+  // 奥の層の房（髪03の深部レイヤー）。根元は頭皮の中に隠し、首の高さから出す。波は隣の房と同じ調子
+  [[2.3, 0.86, 1.5], [2.85, 0.83, 3.5]].forEach(([az, tip, pi], i) => {
+    const d = { root: [az - 0.15, 0.9], tip, path: [[az, 1.44, -0.05], [az + 0.02, 1.2, -0.045], [az + 0.03, 0.9, -0.035]] };
+    const ph = 0.5 * pi + sph;
+    addFusa(fusaCenter(longPts(s, d, { amp: WAVE_AMP * 0.7, k: TAU * 1.2 / (1.44 - tip), ph, lf: -0.011 }), 52, ['in', 0.4]),
+      { ws: 0.0068, th: 0.0018, ph, dyn: dynHair[(i + 1) % 3], mat: MAT.hairIn, ol: 0.6, strands: FUSA4 });
   });
-  // 後れ毛：1本ずつ独立して揺れる
+  // 後れ毛：1本ずつ別の毛として揺れる（揺れの位相を房から少しずつ遅らせる。隣どうしが交差しない程度）
   LOOSE.forEach((q, i) => {
-    const ph = 0.6 + i * 2.1 + (s > 0 ? 0 : 1.3);
-    addFusa(fusaCenter(longPts(s, LONG[q.b], { amp: 0.01, k: 19, ph, da: q.da, lf: q.lf, l0: q.l0, sl: q.sl, r: q.r, dy: q.dy }), 52, q.end),
-      { ws: 0.0034, th: 0.0016, ph, dyn: dynHair[(i + 2) % 3], ol: 0.8, strands: [[0, 0, 1]] });
+    const d = LONG[q.b], wv = waveOf(d, q.b), l0 = q.e * (4 * d.ws + q.dl);
+    const ph = wv.ph + 0.3 + 0.3 * i;
+    addFusa(fusaCenter(longPts(s, d, Object.assign(wv, { da: 0.6 * l0 / 0.085, lf: 0.007, l0, sl: q.e * q.sl, r: q.r + 0.002, dy: q.dy })), 52, q.end),
+      { ws: 0.0034, th: 0.0016, ph, dyn: dynHair[q.b % 3], ol: 0.8, strands: [[0, 1]] });
   });
   const P = (x, y, z) => V3(s * x, y - CH_Y, z);
   const hp = (az, el, ex) => capPoint(s * az, el, ex).add(HCc);
@@ -1190,15 +1179,15 @@ for (const s of [1, -1]) {
     return p.add(V3(wv[0] * a, 0, wv[1] * a));
   });
   // 肩の前へ垂らす房（L2/L4・L13）：4本の細い毛で1房
-  addFusa(fusaCenter(wavy([hp(1.4, 0.6, 0.004), hp(1.55, 0.0, 0.006), hp(1.5, -0.5, 0.01), P(0.135, 1.405, 0.035), P(0.178, 1.34, 0.105), P(0.208, 1.245, 0.125), P(0.232, 1.13, 0.108), P(0.248, 1.01, 0.09), P(0.262, 0.9, 0.07)], [s * 0.008, 0.0033, 1.3], 2.1 - s), 52, ['out', 0.5]),
+  addFusa(fusaCenter(wavy([hp(1.4, 0.6, 0.004), hp(1.55, 0.0, 0.006), hp(1.5, -0.5, 0.01), P(0.135, 1.405, 0.035), P(0.178, 1.34, 0.105), P(0.208, 1.245, 0.125), P(0.232, 1.13, 0.108), P(0.248, 1.01, 0.09), P(0.262, 0.9, 0.07)], [s * 0.006, 0.0025, 1.0], 2.1 - s), 52, ['out', 0.5]),
     { ws: 0.0058, ph: 2.1 - s, dyn: dynHair[2], strands: FUSA4 });
   // 顔まわりの垂れ毛 ×3（S5/S6, 髪02）：分け目の脇から頬の横を通って胸元へ。細く、毛先はゆるいS字
   addLongLock([hp(0.5, 1.05, 0.004), hp(0.78, 0.55, 0.008), hp(0.92, 0.0, 0.012), hp(0.95, -0.45, 0.016), P(0.078, 1.44, 0.062), P(0.09, 1.37, 0.09), P(0.102, 1.3, 0.112), P(0.108, 1.22, 0.126), P(0.112, 1.14, 0.128), P(0.116, 1.06, 0.12), P(0.112, 1.0, 0.112)],
-    { w: 0.01, th: 0.0045, curl: [s * 0.014, 0.008], ph: 0.7 + s, dyn: dynHair[1], n: 48, wv: [s * 0.0053, 0.0027, 1.44], fw: [0.0017, 4.4], ol: 0.8 });
+    { w: 0.01, th: 0.0045, curl: [s * 0.014, 0.008], ph: 0.7 + s, dyn: dynHair[1], n: 48, wv: [s * 0.0053, 0.0027, 1.44], ol: 0.8 });
   addLongLock([hp(0.66, 1.0, 0.006), hp(0.92, 0.5, 0.01), hp(1.05, 0.0, 0.014), hp(1.08, -0.45, 0.018), P(0.092, 1.44, 0.05), P(0.108, 1.36, 0.082), P(0.124, 1.28, 0.108), P(0.134, 1.19, 0.12), P(0.14, 1.1, 0.118), P(0.146, 1.02, 0.11)],
-    { w: 0.011, th: 0.005, curl: [-s * 0.016, 0.008], ph: 1.9 - s, dyn: dynHair[1], n: 48, wv: [s * 0.006, 0.003, 1.28], fw: [0.0017, 4], ol: 0.8 });
+    { w: 0.011, th: 0.005, curl: [-s * 0.016, 0.008], ph: 1.9 - s, dyn: dynHair[1], n: 48, wv: [s * 0.006, 0.003, 1.28], ol: 0.8 });
   addLongLock([hp(0.82, 0.95, 0.006), hp(1.08, 0.45, 0.01), hp(1.2, -0.05, 0.014), hp(1.2, -0.5, 0.018), P(0.104, 1.43, 0.038), P(0.124, 1.35, 0.07), P(0.142, 1.27, 0.098), P(0.155, 1.18, 0.11), P(0.162, 1.1, 0.106), P(0.17, 1.05, 0.1)],
-    { w: 0.01, th: 0.0045, curl: [s * 0.012, 0.006], ph: 3.1 + s, dyn: dynHair[2], n: 46, wv: [s * 0.005, 0.0027, 1.2], fw: [0.0017, 4.8], ol: 0.8 });
+    { w: 0.01, th: 0.0045, curl: [s * 0.012, 0.006], ph: 3.1 + s, dyn: dynHair[2], n: 46, wv: [s * 0.005, 0.0027, 1.2], ol: 0.8 });
 }
 // 内側の髪の面（毛束のすき間から見える奥の層）。毛束より内側に置き、裾は毛先の形にぎざぎざに切る
 const hairSheet = (() => {
@@ -1211,7 +1200,7 @@ const hairSheet = (() => {
     const yb = 0.9 + 0.04 * Math.abs(u - 0.5) * 2 + 0.11 * tooth;
     const y = lerp(1.47, yb, v);
     const [rx, rz] = curtain(y);
-    const k = 0.88 + 0.015 * Math.sin(v * 8 + u * 11);
+    const k = 0.88 + 0.012 * Math.sin(u * TAU * 6);   // 縦のひだだけ（斜めの模様にしない）
     const q = (j * nu + i) * 3;
     rest[q] = Math.sin(az) * rx * k; rest[q + 1] = y - CH_Y; rest[q + 2] = -0.01 + Math.cos(az) * rz * k;
     wt[j * nu + i] = v; wh[j * nu + i] = 1 - sstep(1.33, 1.45, y);
@@ -1286,7 +1275,7 @@ function capePush(p, extra) {
   if (e < 1 && e > 1e-4) { p.x /= e; p.z = z / e - 0.004; }
 }
 const _D = new THREE.Matrix4(), _m1 = new THREE.Matrix4(), _hr0 = new THREE.Matrix4(); let _hrInit = false;
-const _hp = V3(), _hq = V3();
+const _hp = V3(), _hq = V3(), _fd = V3(), _fp = V3(), _fm = V3();
 function updateHair(t) {
   _m1.copy(_chInv).multiply(head.matrixWorld);
   if (!_hrInit) { _hr0.copy(_m1).invert(); _hrInit = true; }
@@ -1311,6 +1300,38 @@ function updateHair(t) {
       if (h.wHead[i] < 0.95) { pushCaps(p, h.L.T[i] + 0.003); capePush(p, h.L.T[i] + 0.004); skirtPush(p); }
     }
     h.L.update();
+  }
+  // 房：毛はみな同じ揺れで動かす。押し出しは房の中心と両端の3点で求め、いちばん大きい量を房の全部の毛に同じだけ足す
+  // （毛ごとに押し出すと、同じ房の毛の間隔が崩れて交差することがあるため）
+  for (const F of HAIR.fusa) {
+    const S = F.strands, d = F.dyn, n = F.C.length, D = F.disp ??= F.C.map(() => V3());
+    for (let i = 0; i < n; i++) {
+      D[i].set(0, 0, 0);
+      const tt = F.tp[i], w = Math.pow(tt, 1.2) * F.flex, wh = F.wHead[i];
+      const sx = Math.sin(t * 1.25 + F.ph + tt * 3.0) * 0.008 * w, sz = Math.sin(t * 0.95 + F.ph * 1.4 + tt * 2.2) * 0.006 * w;
+      let a = -1, b = -1;
+      for (let j = 0; j < S.length; j++) {
+        const L = S[j].L; if (L.n <= i) continue;
+        const p = L.C[i].copy(S[j].rest[i]);
+        if (wh > 0) { _hq.copy(p).applyMatrix4(_D); p.lerp(_hq, wh); }
+        d.apply(p, HAIR_PIVOT, w, w);
+        p.x += sx; p.z += sz;
+        if (a < 0) a = j; b = j;
+      }
+      if (a < 0 || wh >= 0.95) continue;
+      const Pa = S[a].L.C[i], Pb = S[b].L.C[i], T = S[a].L.T[i];
+      _fm.addVectors(Pa, Pb).multiplyScalar(0.5);
+      let best = 0; _fd.set(0, 0, 0);
+      for (const q of (a === b ? [Pa] : [_fm, Pa, Pb])) {
+        _fp.copy(q); pushCaps(_fp, T + 0.003); capePush(_fp, T + 0.004); skirtPush(_fp); _fp.sub(q);
+        const l = _fp.lengthSq(); if (l > best) { best = l; _fd.copy(_fp); }
+      }
+      if (best > 0) D[i].copy(_fd);
+    }
+    // 押し出し量を前後の輪へなだらかに広げる（1つの輪だけ押すと、房がそこで折れて見えるため）。頭に付いている所へは広げない
+    for (let i = 1; i < n; i++) if (D[i].lengthSq() < D[i - 1].lengthSq() * 0.36) D[i].copy(D[i - 1]).multiplyScalar(0.6);
+    for (let i = n - 2; i >= 0; i--) if (F.wHead[i] < 0.95 && D[i].lengthSq() < D[i + 1].lengthSq() * 0.36) D[i].copy(D[i + 1]).multiplyScalar(0.6);
+    for (const st of S) { const L = st.L; for (let i = 0; i < L.n; i++) L.C[i].add(D[i]); L.update(); }
   }
   const S = hairSheet, P = S.G.P, d = dynHair[1];
   for (let k = 0; k < S.wt.length; k++) {
