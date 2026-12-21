@@ -11,14 +11,17 @@
   #title{position:fixed;left:18px;top:14px;color:#6b3a1f;pointer-events:none;user-select:none;}
   #title b{font-family:Georgia,"Times New Roman",serif;font-size:26px;letter-spacing:1px;font-weight:600;}
   #title span{display:block;font-size:12px;color:#9a6a48;margin-top:2px;}
-  #ui{position:fixed;left:14px;bottom:14px;display:flex;flex-direction:column;gap:7px;padding:10px 12px;background:rgba(255,250,243,.82);border:1px solid #e2c9ad;border-radius:12px;box-shadow:0 4px 18px rgba(120,70,30,.12);backdrop-filter:blur(4px);}
-  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
-  .lab{font-size:12px;color:#8a5a38;width:40px;flex:none;}
-  button{font:inherit;font-size:13px;padding:6px 12px;border-radius:999px;border:1px solid #d9b48e;background:#fffaf4;color:#6b3a1f;cursor:pointer;transition:background .2s,color .2s,transform .1s;}
+  #ui{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);display:flex;flex-direction:column;gap:5px;padding:7px 12px;box-sizing:border-box;max-width:calc(100vw - 12px);background:rgba(255,250,243,.82);border:1px solid #e2c9ad;border-radius:14px;box-shadow:0 4px 18px rgba(120,70,30,.12);backdrop-filter:blur(4px);}
+  #view{position:fixed;right:12px;top:12px;display:flex;gap:5px;}
+  .row{display:flex;gap:5px;align-items:center;justify-content:center;}
+  .lab{font-size:11px;color:#8a5a38;width:36px;flex:none;}
+  button{font:inherit;font-size:12px;line-height:1.3;white-space:nowrap;padding:4px 11px;border-radius:999px;border:1px solid #d9b48e;background:#fffaf4;color:#6b3a1f;cursor:pointer;transition:background .2s,color .2s,transform .1s;}
   button:hover{background:#fde9d6;}
   button:active{transform:scale(.96);}
   button.on{background:#e2702c;border-color:#c85a1c;color:#fff;}
   #hint{position:fixed;right:14px;bottom:14px;font-size:12px;color:#9a6a48;background:rgba(255,250,243,.7);padding:6px 10px;border-radius:8px;pointer-events:none;user-select:none;}
+  @media (max-width:900px){#hint{display:none;}}
+  @media (max-width:560px){#ui{padding:6px;bottom:8px;}.lab,#title span{display:none;}.row{gap:3px;}#ui button{font-size:11px;padding:6px;}#view{right:8px;}#view button{padding:5px 9px;}}
   #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#a33;font-size:14px;padding:20px;text-align:center;}
 </style>
 </head>
@@ -44,10 +47,11 @@
     <button data-expr="tired">呆れ</button>
     <button data-expr="smile">微笑み</button>
   </div>
-  <div class="row"><span class="lab">視点</span>
-    <button id="reset">リセット</button>
-    <button id="spin">自動回転</button>
-  </div>
+</div>
+<div id="view">
+  <button id="vface">顔</button>
+  <button id="vfull">全身</button>
+  <button id="spin">自動回転</button>
 </div>
 <div id="hint">ドラッグ: 回転 ／ ホイール・ピンチ: ズーム</div>
 <div id="err"></div>
@@ -230,7 +234,10 @@ void main(){
   vN = normalize(normalMatrix*normal); vV = -mv.xyz;
   gl_Position = projectionMatrix*mv;
 }`;
-const CLOTH_FS = `
+// 後ろの上からの淡い光（画面に固定の向き）：縁だけをうっすら明るくする
+const BACKLIGHT = `float backlight(vec3 n, vec3 v){ return smoothstep(0.32, 0.85, 1.0 - max(dot(n, v), 0.0))*smoothstep(-0.10, 0.60, 0.6*abs(n.x) + 0.75*n.y - 0.3*n.z); }
+`;
+const CLOTH_FS = BACKLIGHT + `
 #include <packing>
 uniform vec3 uR[6], uGR[6], uLight; uniform vec4 uK; uniform vec3 uGl; uniform sampler2D uShadow; uniform vec2 uTrim, uBand; uniform float uRep, uTb; uniform vec4 uPl;
 varying vec3 vN, vV, vC; varying vec2 vUv; varying float vS, vE;
@@ -307,6 +314,9 @@ void main(){
   vec3 g = ramp(uGR, uTb + 0.18*l + 0.15*(1.0 - t*t) - 0.6*d);
   col = mix(col, g, 1.0 - smoothstep(1.0 - 0.5*w, 1.0 + 0.5*w, abs(t)));
 #endif
+#ifdef RIM
+  col = mix(col, vec3(1.0, 0.975, 0.92), 0.8*backlight(n, v)*(1.0 - c));
+#endif
   gl_FragColor = vec4(col, 1.0);
 }`;
 // 生地。ramp: 濃い影→明るい面の6色（参照画像01の実測から）、k: [基準の明るさ, 向きによる明暗, ひだの濃さ, 落ち影の濃さ]、gl: [艶, 艶の広さ, 縁の照り]
@@ -322,7 +332,7 @@ const CLOTH = {
 // o.trim: [縁からの距離, 幅]（m）の金の線（o.trimR: 線の色、o.trimB: 線の明るさ）、o.back: 裏の面の色、o.ao: 塗り込む影の濃さ、o.pleat: [ひだの数, 谷の位置(0〜1), 線の濃さ, 影の濃さ]
 function clothMat(kind, o = {}) {
   const K = CLOTH[kind] || CLOTH.ivory, defines = {};
-  if (o.back) defines.BACK = 1; if (o.ao) defines.AO = 1; if (kind === 'gold') defines.METAL = 1; if (o.trim) defines.TRIM = 1; if (o.vine) defines.VINE = 1; if (o.pleat) defines.PLEAT = 1;
+  if (o.back) defines.BACK = 1; if (o.ao) defines.AO = 1; if (kind === 'gold') defines.METAL = 1; if (o.trim) defines.TRIM = 1; if (o.vine) defines.VINE = 1; if (o.rim) defines.RIM = 1; if (o.pleat) defines.PLEAT = 1;
   return new THREE.ShaderMaterial({ vertexShader: CLOTH_VS, fragmentShader: CLOTH_FS, defines, side: o.side ?? THREE.FrontSide, uniforms: {
     uR: { value: K.ramp.map(col3) }, uGR: { value: (o.trimR || GOLD_RAMP).map(col3) }, uTb: { value: o.trimB ?? 0.33 }, uRB: { value: (o.back || K.ramp).map(col3) }, uAO: { value: null }, uAk: { value: o.ao || 0 }, uLight: SH.light, uK: { value: new THREE.Vector4(...(o.k || K.k)) }, uGl: { value: V3(...K.gl) },
     uShadow: SHADOW.map, uSM: SHADOW.mat, uTrim: { value: new THREE.Vector2(...(o.trim || [0, 1])) }, uBand: { value: new THREE.Vector2(...(o.vine ? o.vine.band : [0, 0])) }, uRep: { value: o.vine ? o.vine.rep : 1 }, uPl: { value: new THREE.Vector4(...(o.pleat || [1, 0, 0, 0])) } } });
@@ -365,16 +375,17 @@ function dressGeo(g, W, o = {}) {
 // ------------------------------------------------------------------
 const HAIR_VS = `
 attribute vec3 aU; attribute vec4 aHair; uniform mat4 uHead;
-varying vec3 vN, vV, vP, vU; varying vec4 vH;
+varying vec3 vN, vV, vP, vU, vR; varying vec4 vH;
 void main(){
   vU = aU; vH = aHair; vP = (uHead * vec4(position,1.0)).xyz;
   vec4 mv = modelViewMatrix * vec4(position,1.0);
+  vR = vec3(0.0, 0.0, 1.0)*mat3(modelViewMatrix);   // 頭から見た、カメラの向き
   vN = normalize(normalMatrix * normal); vV = -mv.xyz;
   gl_Position = projectionMatrix * mv;
 }`;
-const HAIR_FS = `
+const HAIR_FS = BACKLIGHT + `
 uniform vec3 uLight; uniform vec3 uRamp[6];
-varying vec3 vN, vV, vP, vU; varying vec4 vH;
+varying vec3 vN, vV, vP, vU, vR; varying vec4 vH;
 float h1(float n){ return fract(sin(n*12.9898)*43758.5453); }
 float vn(float x){ float i = floor(x), f = x - i; f = f*f*(3.0-2.0*f); return mix(h1(i), h1(i+1.0), f); }
 // 束に沿う細い線。x: 横の位置(mm)、cell(mm)ごとに0〜1本。途中で細くなって消える
@@ -420,7 +431,10 @@ void main(){
   s = mix(s, 0.94 + 0.12*dr2, 0.9*ring*smoothstep(0.02, 0.2, 0.32 - vH.x));
   s -= 0.17*hline(x, sd, 6.5, 0.30, vU.z);
   s += 0.10*hline(x + 3.0, sd + 2.3, 9.0, 0.38, vU.z + 0.3);
-  gl_FragColor = vec4(ramp(s), 1.0);
+  vec3 vd = normalize(vR), pr = vP - dot(vP, vd)*vd;                          // 頭：画面で見た輪郭に近い所ほど明るく
+  float bh = smoothstep(0.88, 1.06, length(pr/vec3(0.092, 0.102, 0.102)))*smoothstep(-0.25, 0.6, pr.y/max(length(pr), 1e-4));
+  float bl = mix(0.75*backlight(n, v)*smoothstep(0.5, 0.12, vH.x), 0.85*bh, hd);
+  gl_FragColor = vec4(mix(ramp(s), vec3(1.0, 0.86, 0.66), 0.80*bl), 1.0);
 }`;
 // 色の段階（濃い赤茶 → 橙 → 淡い橙）。参照画像・パーツ24の階調から
 const HAIR_RAMP = [0x6e2412, 0x963c1d, 0xc4552c, 0xea7642, 0xf7945b, 0xffcfa0];
@@ -466,7 +480,7 @@ const MAT = {
   hair: hairMat(), hairLong: hairMat(), hairCap: hairMat({ cap: true }),
   ivory: clothMat('ivory'), ivoryD: clothMat('ivory', { side: THREE.DoubleSide }), black: clothMat('black'), orange: clothMat('orange'), gold: clothMat('gold'), petal2: clothMat('petal'),
   collar: clothMat('ivory', { side: THREE.DoubleSide, k: [0.30, 0.56, 0.60, 0.14] }), jabot: clothMat('ivory', { k: [0.29, 0.56, 0.62, 0.26] }),
-  cape: clothMat('ivory', { trim: [0.0012, 0.0021], pleat: [15, 0.5, 0.17, 0.20] }), cuff: clothMat('ivory', { trim: [0.0205, 0.0009] }), tie: clothMat('black', { trim: [0.0052, 0.0012] }), ribbonB: clothMat('black', { trim: [0.0034, 0.0010] }), corset: clothMat('black'), waist: clothMat('black', { trimB: 0.24, trim: [0.0034, 0.0016], pleat: [5, 0.5, 0.2, 0.14] }), flap: clothMat('black', { trimB: 0.24, trim: [0.0034, 0.0016], pleat: [3, 0.45, 0.2, 0.12] }), tail: clothMat('black', { trimB: 0.24, trim: [0.0024, 0.0015] }), frillH: clothMat('ivory', { ao: 0.5, pleat: [40, 0.72, 0.2, 0.2], k: [0.25, 0.56, 0.68, 0.18] }),
+  cape: clothMat('ivory', { rim: 1, trim: [0.0012, 0.0021], pleat: [15, 0.5, 0.17, 0.20] }), cuff: clothMat('ivory', { trim: [0.0205, 0.0009] }), tie: clothMat('black', { trim: [0.0052, 0.0012] }), ribbonB: clothMat('black', { trim: [0.0034, 0.0010] }), corset: clothMat('black'), waist: clothMat('black', { trimB: 0.24, trim: [0.0034, 0.0016], pleat: [5, 0.5, 0.2, 0.14] }), flap: clothMat('black', { trimB: 0.24, trim: [0.0034, 0.0016], pleat: [3, 0.45, 0.2, 0.12] }), tail: clothMat('black', { trimB: 0.24, trim: [0.0024, 0.0015] }), frillH: clothMat('ivory', { ao: 0.5, pleat: [40, 0.72, 0.2, 0.2], k: [0.25, 0.56, 0.68, 0.18] }),
   skirt: clothMat('ivory', { ao: 0.55, vine: { band: [0.880, 0.982], rep: 19 }, pleat: [40, 0.81, 0.26, 0.18], k: [0.25, 0.56, 0.6, 0.2] }), blackPanel: clothMat('black', { ao: 0.42, trim: [0.013, 0.0022], pleat: [10, 0.72, 0.34, 0.24], k: [0.26, 0.46, 0.46, 0.18] }), over: clothMat('ivory', { side: THREE.DoubleSide, ao: 0.2, trim: [0.0014, 0.0030], pleat: [15, 0.35, 0.17, 0.17], k: [0.25, 0.56, 0.68, 0.1], back: [0x7d5848, 0x9a7565, 0xb39080, 0xc6a595, 0xd6b9ab, 0xe6cec2] }),
   sash: clothMat('orange', { ao: 0.5, k: [0.30, 0.50, 0.62, 0.2], trim: [0.0009, 0.0019], trimR: [0x8e3614, 0xb84c1e, 0xe06a30, 0xf58a4a, 0xffa766, 0xffc490], trimB: 0.52, back: [0x501a0c, 0x6b2510, 0x883216, 0xa5401f, 0xbf4f2a, 0xd9653a] }),
   stock: clothMat('ivory'), boot: clothMat('kid'), lace: clothMat('leather'), heel: clothMat('leather'), cord: clothMat('leather'),
@@ -1375,7 +1389,7 @@ const FACE = { ...strictFace(2.5), open: 1, far: 0 }, FDRAWN = {};
 const FGROUP = [[drawFace, { open: 0.015, wide: 0.008, lid: 0.01, gx: 5e-5, gy: 5e-5, blush: 0.02, hatch: 0.04, far: 0.01 }], [drawBrow, { bi: 6e-5, bo: 6e-5, ba: 6e-5, bx: 6e-5, bt: 0.02, br: 0.02 }], [drawMouth, { mw: 5e-5, mc: 4e-5, m1: 4e-5, mo: 6e-5, mt: 0.02 }]];
 // 変わった絵だけ描き直す
 function updateFaceTex() {
-  FACE.far = Math.round(sstep(1.5, 3.2, camera.position.distanceTo(_fw.setFromMatrixPosition(head.matrixWorld))) * 4) / 4;
+  FACE.far = Math.round(sstep(1.5, 3.2, camera.position.distanceTo(_fw.setFromMatrixPosition(head.matrixWorld)) * Math.tan(camera.fov * Math.PI / 360) / 0.2493) * 4) / 4;
   for (const [draw, th] of FGROUP) { let ch = false; for (const k in th) if (!(Math.abs(FACE[k] - FDRAWN[k]) <= th[k])) { ch = true; break; } if (ch) { draw(FACE); for (const k in th) FDRAWN[k] = FACE[k]; } }
 }
 const _fw = V3();
@@ -2880,7 +2894,7 @@ function setExpr(name) {
   if (typeof name !== 'number' && name !== 'auto' && !EXPR[name]) return;
   ST.expr = name; document.querySelectorAll('[data-expr]').forEach(b => b.classList.toggle('on', b.dataset.expr === name));
 }
-const _ft = {};
+const _ft = {}, GZ = [0, 0];
 // 自動：ポーズに合う表情。標準の厳格さは 2.5 で、2〜3 の間をゆっくり行き来する（両端で少しとどまる）
 function faceTarget(t) {
   if (typeof ST.expr === 'number') return strictFace(ST.expr, _ft);
@@ -2902,6 +2916,18 @@ window.addEventListener('keydown', (e) => {
   const x = { q: 'auto', w: 'strict', e: 'scold', r: 'surprise', t: 'shy', y: 'awkward', u: 'tired', i: 'smile' }; if (!e.ctrlKey && !e.metaKey && x[e.key]) setExpr(x[e.key]);
 });
 
+// 待機中：顔と目をカメラへ向ける。ときどき少しだけ目をそらして戻る。カメラが後ろへ回ったら正面へ戻す
+const LOOK = { y: 0, p: 0, gx: 0, gy: 0, n: false }, _lk = V3();
+function updateLook(dt, t) {
+  _lk.copy(camera.position).sub(_fw.setFromMatrixPosition(head.matrixWorld)).applyQuaternion(_qi.copy(neck.getWorldQuaternion(_q)).invert()).normalize();
+  const yaw = Math.atan2(_lk.x, _lk.z), front = sstep(1.7, 1.0, Math.abs(yaw)), w = ST.w.idle * front;
+  const c = Math.floor(t / 7.5), u = t - c * 7.5, r = Math.abs(Math.sin(c * 12.9898 + 4.1) * 43758.5453) % 1, st = 3.2 + 2 * r, away = c > 0 || t > 3 ? sstep(st, st + 0.12, u) * sstep(st + 1.5, st + 1.3, u) : 0, sd = r > 0.5 ? 1 : -1;
+  const Y = clamp(yaw, -0.5, 0.5), P = clamp(Math.asin(clamp(-_lk.y, -1, 1)), -0.2, 0.2), k = LOOK.n ? 1 - Math.exp(-dt * 4) : 1, ke = LOOK.n ? 1 - Math.exp(-dt * 16) : 1; LOOK.n = true;
+  LOOK.y += ((Y * 0.6 + 0.04 * sd * away) * w - LOOK.y) * k; LOOK.p += (P * 0.35 * w - LOOK.p) * k;
+  // 頭で向ききれない分を目で補う
+  LOOK.gx += (clamp((Y - LOOK.y) * 0.008 * (1 - away) + 0.0021 * sd * away, -0.0024, 0.0024) * w - LOOK.gx) * ke; LOOK.gy += ((clamp((LOOK.p - P) * 0.006, -0.0007, 0.0007) - 0.0006 * away) * w - LOOK.gy) * ke;
+  const h = ST.w.idle * front; PP[K.head] = lerp(PP[K.head], PP[K.head] * 0.4 + LOOK.p, h); PP[K.head + 1] = lerp(PP[K.head + 1], PP[K.head + 1] * 0.4 + LOOK.y, h);
+}
 function animate(dt, t) {
   // ポーズの重み（指数補間でクロスフェード）
   const k = 1 - Math.exp(-dt * 4.2);
@@ -2913,7 +2939,7 @@ function animate(dt, t) {
     for (let i = 0; i < NP; i++) PP[i] += TMP[i] * w; sw += w;
   }
   for (let i = 0; i < NP; i++) PP[i] /= sw;
-  applyBody(PP);
+  updateLook(dt, t); applyBody(PP);
   root.updateMatrixWorld(true);
   armFrom(armR, K.aR); armFrom(armL, K.aL);
   // 本は「確認中」のときだけ表示（腕が胸元へ上がるのに合わせて現れる）
@@ -2932,7 +2958,9 @@ function animate(dt, t) {
   tassel.rotation.set(clamp(-dynTassel.off.z * 14 + dynTassel.w.x, -0.7, 0.7), 0, clamp(dynTassel.off.x * 14 + dynTassel.w.z + 0.03 * Math.sin(t * 1.3), -0.7, 0.7));
   // 表情とまばたき
   const ft = faceTarget(t), fk = 1 - Math.exp(-dt * (ft === EXPR.surprise ? 13 : 5));   // 驚きは速く、ほかはゆっくり切り替える
-  for (const n of FKEYS) FACE[n] += (ft[n] - FACE[n]) * fk;
+  for (const n of FKEYS) if (n !== 'gx' && n !== 'gy') FACE[n] += (ft[n] - FACE[n]) * fk;
+  GZ[0] += (ft.gx - GZ[0]) * fk; GZ[1] += (ft.gy - GZ[1]) * fk;
+  FACE.gx = Math.round(clamp(GZ[0] + LOOK.gx, -0.0026, 0.0026) / 1.5e-4) * 1.5e-4; FACE.gy = Math.round((GZ[1] + LOOK.gy) / 1.5e-4) * 1.5e-4;   // 細かい動きでは描き直さない
   if (ST.blinkT < 0 && t > ST.nextBlink) { ST.blinkT = 0; }
   if (ST.blinkT >= 0) {
     ST.blinkT += dt; const d = 0.16; ST.blink = Math.sin(Math.PI * clamp(ST.blinkT / d, 0, 1));
@@ -2945,46 +2973,56 @@ POSEFN.idle(PP, 0); applyBody(PP); root.updateMatrixWorld(true); armFrom(armR, K
 // URLハッシュでの初期状態（確認用）
 if (HASH.pose && POSEFN[HASH.pose]) { setPose(HASH.pose); for (const n of POSES) ST.w[n] = n === HASH.pose ? 1 : 0; ST.since[HASH.pose] = -10; }
 if (HASH.expr) setExpr(EXPR[HASH.expr] ? HASH.expr : parseFloat(HASH.expr) || 'auto');
-if (HASH.ui === '0') { document.getElementById('ui').style.display = 'none'; document.getElementById('hint').style.display = 'none'; document.getElementById('title').style.display = 'none'; }
+if (HASH.ui === '0') { document.getElementById('ui').style.display = 'none'; document.getElementById('view').style.display = 'none'; document.getElementById('hint').style.display = 'none'; document.getElementById('title').style.display = 'none'; }
 
 // ------------------------------------------------------------------
 //  カメラ操作（ドラッグ回転・ホイール/ピンチでズーム）
 // ------------------------------------------------------------------
-const CAM0 = { yaw: parseFloat(HASH.yaw ?? 0.32), pitch: parseFloat(HASH.pitch ?? 0.06), dist: parseFloat(HASH.dist ?? 4.0) };
-const orbit = { yaw: CAM0.yaw, pitch: CAM0.pitch, dist: CAM0.dist, ty: CAM0.yaw, tp: CAM0.pitch, td: CAM0.dist, spin: false, ptrs: new Map(), pinch0: 0, d0: 0, lastMove: 0 };
+// 全身：頭の上から靴の底までが、画面の上の余白と下のパネルの間に入る距離。顔：正面の顔アップ
+const CAM0 = { yaw: parseFloat(HASH.yaw ?? 0), pitch: parseFloat(HASH.pitch ?? 0.03), dist: 4, face: 1 }, FOV0 = 28, TAN0 = 2 * Math.tan(FOV0 * Math.PI / 360);
+const orbit = { yaw: CAM0.yaw, pitch: CAM0.pitch, dist: CAM0.dist, ty: CAM0.yaw, tp: CAM0.pitch, td: CAM0.dist, spin: false, ptrs: new Map(), pinch0: 0, d0: 0, lastMove: 0, view: 'full', ease: 10 };
 const camTarget = V3(0, 0.9, 0);
 canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId); orbit.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add('drag');
+  orbit.ease = 10; canvas.setPointerCapture(e.pointerId); orbit.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add('drag');
   if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; orbit.pinch0 = Math.hypot(a.x - b.x, a.y - b.y); orbit.d0 = orbit.td; }
 });
 canvas.addEventListener('pointermove', (e) => {
   const p = orbit.ptrs.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   if (orbit.ptrs.size === 1) { orbit.ty -= dx * 0.008; orbit.tp = clamp(orbit.tp + dy * 0.005, -0.35, 1.25); orbit.lastMove = performance.now(); }
-  else if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); orbit.td = clamp(orbit.d0 * orbit.pinch0 / Math.max(d, 1), 0.9, 7); }
+  else if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); orbit.view = ''; orbit.td = clamp(orbit.d0 * orbit.pinch0 / Math.max(d, 1), CAM0.face * 0.8, CAM0.dist * 1.8); }
 });
 const endPtr = (e) => { orbit.ptrs.delete(e.pointerId); if (!orbit.ptrs.size) canvas.classList.remove('drag'); };
 canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); orbit.td = clamp(orbit.td * Math.exp(e.deltaY * 0.0012), 0.9, 7); }, { passive: false });
-canvas.addEventListener('dblclick', () => { orbit.ty = CAM0.yaw; orbit.tp = CAM0.pitch; orbit.td = CAM0.dist; });
-document.getElementById('reset').onclick = () => { orbit.ty = CAM0.yaw + Math.round((orbit.yaw - CAM0.yaw) / TAU) * TAU; orbit.tp = CAM0.pitch; orbit.td = CAM0.dist; };
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); orbit.view = ''; orbit.ease = 10; orbit.td = clamp(orbit.td * Math.exp(e.deltaY * 0.0012), CAM0.face * 0.8, CAM0.dist * 1.8); }, { passive: false });
+const spinTo = (on) => { orbit.spin = on; spinBtn.classList.toggle('on', on); };
+// 顔・全身：いちばん近い回り方で正面へ戻り、ゆっくり寄る／引く
+function setView(v) { spinTo(false); orbit.view = v; orbit.ease = 3.2; orbit.ty = CAM0.yaw + Math.round((orbit.yaw - CAM0.yaw) / TAU) * TAU; orbit.tp = v === 'face' ? 0 : CAM0.pitch; orbit.td = v === 'face' ? CAM0.face : CAM0.dist; }
+canvas.addEventListener('dblclick', () => setView('full'));
+document.getElementById('vface').onclick = () => setView('face'); document.getElementById('vfull').onclick = () => setView('full');
 const spinBtn = document.getElementById('spin');
-spinBtn.onclick = () => { orbit.spin = !orbit.spin; spinBtn.classList.toggle('on', orbit.spin); };
+spinBtn.onclick = () => spinTo(!orbit.spin);
 function updateCamera(dt) {
   if (orbit.spin) orbit.ty -= dt * 0.35;
-  const k = 1 - Math.exp(-dt * 10);
+  const k = 1 - Math.exp(-dt * orbit.ease);
   orbit.yaw = lerp(orbit.yaw, orbit.ty, k); orbit.pitch = lerp(orbit.pitch, orbit.tp, k); orbit.dist = lerp(orbit.dist, orbit.td, k);
-  const z = clamp((orbit.dist - 1.0) / 2.8, 0, 1);
-  camTarget.set(0, lerp(1.42, 0.82, z), 0);
+  // 寄るほど画角を狭くして、顔の遠近のゆがみをおさえる
+  const z = clamp((orbit.dist - CAM0.face) / (CAM0.dist - CAM0.face), 0, 1), fov = lerp(14, FOV0, z), D = orbit.dist * TAN0 / (2 * Math.tan(fov * Math.PI / 360));
+  if (Math.abs(camera.fov - fov) > 1e-4) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  camTarget.set(0, lerp(1.545, 0.84, z), 0);
   const cp = Math.cos(orbit.pitch);
-  camera.position.set(camTarget.x + Math.sin(orbit.yaw) * cp * orbit.dist, camTarget.y + Math.sin(orbit.pitch) * orbit.dist, camTarget.z + Math.cos(orbit.yaw) * cp * orbit.dist);
+  camera.position.set(camTarget.x + Math.sin(orbit.yaw) * cp * D, camTarget.y + Math.sin(orbit.pitch) * D, camTarget.z + Math.cos(orbit.yaw) * cp * D);
   camera.lookAt(camTarget);
 }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  const ui = document.getElementById('ui').getBoundingClientRect(), on = ui.height > 0, bottom = on ? h - ui.top + 10 : 0, top = on ? (w <= 560 ? 56 : 20) : 0, fr = Math.max(0.3, (h - top - bottom) / h);
+  CAM0.dist = parseFloat(HASH.dist ?? Math.max(1.83 / (TAN0 * fr), 0.98 / (TAN0 * camera.aspect))); CAM0.face = Math.max(0.40 / (TAN0 * fr), 0.40 / (TAN0 * camera.aspect));
+  if (on) camera.setViewOffset(w, h, 0, (bottom - top) / 2, w, h); else camera.updateProjectionMatrix();   // パネルを除いた範囲の中央に映す
+  if (orbit.view) { orbit.td = orbit.view === 'face' ? CAM0.face : CAM0.dist; if (!simTime || orbit.view === 'full') orbit.dist = orbit.td; }
 }
-window.addEventListener('resize', resize); resize();
+window.addEventListener('resize', resize); resize(); orbit.dist = orbit.td; updateCamera(0);
 
 // ------------------------------------------------------------------
 //  メインループ
