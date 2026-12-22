@@ -2786,7 +2786,7 @@ function drawPage(k) {
   if (big) { c.fillStyle = '#b06a3c'; c.font = '54px Georgia, serif'; c.fillText('AWTLN'[(k / 3) | 0], x0, y + 34); }
   while (y < h - 62) {
     c.fillStyle = '#7d6450'; c.font = '16.5px Georgia, serif'; x = x0 + (row < big ? 50 : cap && row ? 22 : 0); const line = []; let sum = 0; const end = (row * 7 + k * 5) % 9 === 8;
-    while (true) { let s = word(); if (s === '.') { if (line.length) line[line.length - 1] += '.'; cap = true; continue; } if (cap) { s = s[0].toUpperCase() + s.slice(1); cap = false; } const q = c.measureText(s).width; if (x + sum + q + line.length * 5 > (end ? x0 + (x1 - x0) * 0.55 : x1)) { n--; if (/^[A-Z]/.test(s)) cap = true; break; } line.push(s); sum += q; }
+    while (true) { let s = word(); if (s === '.') { if (line.length) line[line.length - 1] += '.'; cap = true; continue; } if (cap) { s = s[0].toUpperCase() + s.slice(1); cap = false; } const q = c.measureText(s).width; if (x + sum + q + line.length * 5 > (end ? x0 + (x1 - x0) * 0.55 : x1)) { n--; if ( /^[A-Z]/.test(s)) cap = true; break; } line.push(s); sum += q; }
     const gap = end ? 6 : (x1 - x - sum) / Math.max(1, line.length - 1); for (const s of line) { c.fillText(s, x, y); x += c.measureText(s).width + gap; }
     if (end) cap = true; y += 22; row++;
   }
