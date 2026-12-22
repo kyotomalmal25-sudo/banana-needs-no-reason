@@ -478,6 +478,7 @@ void main(){
 }
 const MAT = {
   skin: skinMat(), neck: skinMat([-0.05, 0.0, 1.35]), ear: skinMat(),
+  nail: skinMat(),
   hair: hairMat(), hairLong: hairMat(), hairCap: hairMat({ cap: true }),
   ivory: clothMat('ivory'), ivoryD: clothMat('ivory', { side: THREE.DoubleSide }), black: clothMat('black'), orange: clothMat('orange'), gold: clothMat('gold'), petal2: clothMat('petal'),
   collar: clothMat('ivory', { side: THREE.DoubleSide, k: [0.30, 0.56, 0.60, 0.14] }), jabot: clothMat('ivory', { k: [0.29, 0.56, 0.62, 0.26] }),
@@ -908,26 +909,37 @@ for (const yy of [0.062, 0.098, 0.134]) for (const xx of [-0.024, 0.024]) {
 // ------------------------------------------------------------------
 //  腕・手
 // ------------------------------------------------------------------
+MAT.nail.uniforms.uC.value = col3(0xfcd4c6); MAT.nail.uniforms.uS1.value = col3(0xf2b3a2);
 const FINGER_SPREAD = [-0.11, -0.03, 0.05, 0.13];
 function makeHand(parent, s) {
   const g = new THREE.Group(); parent.add(g);
-  part(g, loft([
+  const palm = loft([
     { y: 0.008, rx: 0.008, rz: 0.013 },
     { y: -0.004, rx: 0.0135, rz: 0.021 },
     { y: -0.03, rx: 0.0142, rz: 0.029 },
     { y: -0.06, rx: 0.0118, rz: 0.031 },
     { y: -0.074, rx: 0.0085, rz: 0.028 },
     { y: -0.079, rx: 0.003, rz: 0.015 },
-  ], { seg: 20, sub: 3 }), MAT.skin, { ol: 0.7, olc: 0x9a5a48 });
-  const FZ = [0.0205, 0.0068, -0.0068, -0.0195], FL = [0.056, 0.062, 0.057, 0.045];
+  ], { seg: 56, sub: 7 });
+  const FZ = [0.0205, 0.0068, -0.0068, -0.0195];
+  { // 甲の側だけ、指の付け根の節をふくらませ、節のあいだを浅くくぼませる。節から手首へ細い筋も通す
+    const p = palm.attributes.position, sh = new Float32Array(p.count); for (let i = 0; i < p.count; i++) { const x = p.getX(i) * s, y = p.getY(i), z = p.getZ(i); if (x <= 0) continue; let d = 0;
+      for (let f = 0; f < 4; f++) { const e = (z - FZ[f]) / 0.0046; d += Math.exp(-e * e) * (0.0021 * Math.exp(-Math.pow((y + 0.0665) / 0.0075, 2)) + 0.0006 * sstep(-0.018, -0.045, y) * sstep(-0.074, -0.06, y)); if (f < 3) { const v = (z - (FZ[f] + FZ[f + 1]) / 2) / 0.003; d -= 0.0009 * Math.exp(-v * v) * Math.exp(-Math.pow((y + 0.070) / 0.006, 2)); } }
+      p.setX(i, (x + d * sstep(0, 0.004, x)) * s); let q = 0; for (let f = 0; f < 3; f++) { const v = (z - (FZ[f] + FZ[f + 1]) / 2) / 0.0034; q += Math.exp(-v * v); } sh[i] = Math.min(0.5, 0.42 * q * sstep(-0.050, -0.068, y) * sstep(0, 0.004, x)); }
+    palm.setAttribute('aS', new THREE.BufferAttribute(sh, 1));
+    palm.computeVertexNormals(); const n = palm.attributes.normal, W = 57; for (let i = 0; i < p.count; i += W) { const j = i + W - 1, x = n.getX(i) + n.getX(j), y = n.getY(i) + n.getY(j), z = n.getZ(i) + n.getZ(j), l = Math.hypot(x, y, z) || 1; n.setXYZ(i, x / l, y / l, z / l); n.setXYZ(j, x / l, y / l, z / l); }
+  }
+  part(g, palm, MAT.skin, { ol: 0.7, olc: 0x9a5a48 });
+  const nail = (j, len, r, w) => part(j, G.sphere(1, 14, 10), MAT.nail, { p: [s * r * 0.62, -len + r * 0.42, 0], r: [0, 0, s * 0.07], s: [r * 0.46, r * 0.92, w], ol: 0.22, olc: 0xb87866, shadow: false });
+  const FL = [0.056, 0.062, 0.057, 0.045];
   const fingers = [];
   for (let f = 0; f < 4; f++) {
     const lens = [FL[f] * 0.45, FL[f] * 0.31, FL[f] * 0.24];
     let j = bone(g, 0, -0.071, FZ[f]); const js = [];
     for (let k = 0; k < 3; k++) {
       const r = 0.0064 - k * 0.0006 - (f === 3 ? 0.0007 : 0);
-      part(j, G.capsule(r, lens[k], 3, 8), MAT.skin, { p: [0, -lens[k] / 2, 0], ol: 0.55, olc: 0x9a5a48 });
-      js.push(j);
+      part(j, G.capsule(r, lens[k], 4, 14), MAT.skin, { p: [0, -lens[k] / 2, 0], ol: 0.55, olc: 0x9a5a48 });
+      js.push(j); if (k === 2) nail(j, lens[k], r, r * 0.70);
       if (k < 2) j = bone(j, 0, -lens[k], 0);
     }
     fingers.push(js);
@@ -937,11 +949,11 @@ function makeHand(parent, s) {
   const tl = [0.03, 0.025, 0.021]; const thumb = [];
   let tj = bone(tb, 0, 0, 0);
   for (let k = 0; k < 3; k++) {
-    part(tj, G.capsule(0.0078 - k * 0.0006, tl[k], 3, 8), MAT.skin, { p: [0, -tl[k] / 2, 0], ol: 0.55, olc: 0x9a5a48 });
-    thumb.push(tj);
+    part(tj, G.capsule(0.0078 - k * 0.0006, tl[k], 4, 14), MAT.skin, { p: [0, -tl[k] / 2, 0], ol: 0.55, olc: 0x9a5a48 });
+    thumb.push(tj); if (k === 2) nail(tj, tl[k], 0.0066, 0.0048);
     if (k < 2) tj = bone(tj, 0, -tl[k], 0);
   }
-  return { g, fingers, thumb, s };
+  return { g, fingers, thumb, tb, s };
 }
 function setHand(h, P) {
   const s = h.s;
@@ -1229,7 +1241,7 @@ const bez = (a, b, c, d, t) => { const u = 1 - t; return [u * u * u * a[0] + 3 *
 // 目の中心は (±0.0325, EY)。s: 左右、ex: 目尻の向きを正とする横の位置
 const EY = -0.0292;
 function drawEye(c, s, F) {
-  const { open, wide: e, lid: hl, gx, gy, far } = F;
+  const { open, wide: e, lid: hl, gx, gy, far, dn: down = 0 } = F;
   const cx = s * 0.0325, cy = EY, P = (ex, ey) => [cx + s * ex, cy + ey], mixP = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
   // まぶたの縁：閉じた形（ゆるく下へふくらむ弧）→ ふだんの形 → 見開き
   const HL = [0, -0.0066, -0.0062, -0.0012];   // 上まぶたを下げる量（lid=1 で半目）
@@ -1247,13 +1259,13 @@ function drawEye(c, s, F) {
     const ir = 0.0091 * (1 - 0.12 * e), iry = 0.0101 * (1 - 0.1 * e), ix = cx + s * 0.0004 + gx, iy = cy + 0.0003 + 0.0010 * e + gy;
     c.save(); c.beginPath(); c.ellipse(ix, iy, ir, iry, 0, 0, TAU); c.clip();
     let g = c.createLinearGradient(0, iy + iry, 0, iy - iry);
-    for (const [t, k] of [[0, '#2f130e'], [0.26, '#4a2016'], [0.42, '#803a1c'], [0.56, '#c4672a'], [0.72, '#ec9444'], [1, '#ffcd88']]) g.addColorStop(t, k);
+    for (const [t, k] of [[0, '#2f130e'], [0.26, '#4a2016'], [0.42, '#803a1c'], [0.56, '#c4672a'], [0.72, '#ec9444'], [1, '#ffcd88']]) g.addColorStop(t * (1 - 0.42 * down), k);
     c.fillStyle = g; c.fillRect(ix - ir, iy - iry, ir * 2, iry * 2);
-    g = c.createRadialGradient(ix, iy - iry * 0.62, 0, ix, iy - iry * 0.62, ir * 0.72);
+    g = c.createRadialGradient(ix, iy - iry * (0.62 - 0.70 * down), 0, ix, iy - iry * (0.62 - 0.70 * down), ir * 0.72);
     g.addColorStop(0, `rgba(255,${Math.round(lerp(228, 238, far))},${Math.round(lerp(168, 186, far))},${lerp(0.92, 1, far)})`); g.addColorStop(0.5, 'rgba(255,206,132,0.5)'); g.addColorStop(1, 'rgba(255,200,90,0)');
     c.fillStyle = g; c.fillRect(ix - ir, iy - iry, ir * 2, iry * 2);
     // 上側に映り込む、くすんだ反射（低い山が並ぶ形）
-    c.fillStyle = 'rgba(176,146,150,0.38)';
+    c.fillStyle = `rgba(176,146,150,${0.38 * (1 - down)})`;
     for (const [x, y, r] of [[-0.6, 0.3, 0.2], [-0.24, 0.42, 0.2], [0.18, 0.44, 0.23], [0.6, 0.32, 0.2]]) disc(ix + x * ir, iy + y * iry, r * ir, r * iry * 0.8);
     // 瞳孔のまわりの弧
     c.strokeStyle = 'rgba(140,54,18,0.45)'; c.lineWidth = 0.0007;
@@ -1267,8 +1279,8 @@ function drawEye(c, s, F) {
     c.strokeStyle = 'rgba(110,66,66,0.30)'; c.lineWidth = 0.0052; c.beginPath(); upper(); c.stroke();
     // 光：左右の目とも同じ側に、丸い光と、下の両わきの小さい光
     // 遠くから見るとき（far=1）は光を大きくして、全身が映る距離でも見えるようにする
-    const hr = lerp(0.0018, 0.0029, far); c.fillStyle = '#ffffff'; disc(ix - lerp(0.0021, 0.0025, far), iy + lerp(0.0037, 0.0030, far), hr, hr);
-    c.fillStyle = 'rgba(255,255,255,0.92)'; disc(ix - ir * 0.76, iy - iry * 0.36, 0.0013, 0.0006, 0.35); disc(ix + ir * 0.76, iy - iry * 0.3, 0.0013, 0.0006, -0.35);
+    const hr = lerp(0.0018, 0.0029, far) * (1 - down); c.fillStyle = '#ffffff'; disc(ix - lerp(0.0021, 0.0025, far), iy + lerp(0.0037, 0.0030, far), hr, hr);
+    c.fillStyle = 'rgba(255,255,255,0.92)'; if (down < 0.9) { disc(ix - ir * 0.76, iy - iry * 0.36, 0.0013 * (1 - down), 0.0006 * (1 - down), 0.35); disc(ix + ir * 0.76, iy - iry * 0.3, 0.0013 * (1 - down), 0.0006 * (1 - down), -0.35); }
   }
   c.restore();
   // 上まつ毛：太く濃く。目頭は細く、目尻へ向かって太くなり、先は細く流す
@@ -1368,7 +1380,7 @@ function drawMouth(F) {
 }
 // ---- 表情 ----
 // 厳格さ 1〜5 の連続した値。変わるのは眉と口（と頬の赤み）だけで、目の形は変えない。値は頭の中心からの寸法(m)
-const NEUTRAL = { wide: 0, lid: 0, gx: 0, gy: 0, blush: 1, hatch: 1, bi: 0, bo: 0, ba: 0, bx: 0, bt: 0, br: 0, mw: 0.0115, mc: 0.0006, m1: -0.0009, mo: 0, mt: 0 };
+const NEUTRAL = { wide: 0, lid: 0, dn: 0, gx: 0, gy: 0, blush: 1, hatch: 1, bi: 0, bo: 0, ba: 0, bx: 0, bt: 0, br: 0, mw: 0.0115, mc: 0.0006, m1: -0.0009, mo: 0, mt: 0 };
 const STRICT = [
   /* 1 穏やか */ { ...NEUTRAL },
   /* 2 真面目 */ { ...NEUTRAL, blush: 0.62, hatch: 0.25, bi: -0.0035, ba: -0.0012, bt: 0, mw: 0.0106, mc: -0.0006, m1: -0.0004 },
@@ -1387,7 +1399,7 @@ const EXPR = {
   /* かすかな微笑み（顔15の02） */ smile: { ...NEUTRAL, lid: 0.05, blush: 0.8, hatch: 0.3, bi: 0.0002, mw: 0.0108, mc: 0.0004, m1: -0.0008 },
 };
 const FACE = { ...strictFace(2.5), open: 1, far: 0 }, FDRAWN = {};
-const FGROUP = [[drawFace, { open: 0.015, wide: 0.008, lid: 0.01, gx: 5e-5, gy: 5e-5, blush: 0.02, hatch: 0.04, far: 0.01 }], [drawBrow, { bi: 6e-5, bo: 6e-5, ba: 6e-5, bx: 6e-5, bt: 0.02, br: 0.02 }], [drawMouth, { mw: 5e-5, mc: 4e-5, m1: 4e-5, mo: 6e-5, mt: 0.02 }]];
+const FGROUP = [[drawFace, { open: 0.015, wide: 0.008, lid: 0.01, dn: 0.02, gx: 5e-5, gy: 5e-5, blush: 0.02, hatch: 0.04, far: 0.01 }], [drawBrow, { bi: 6e-5, bo: 6e-5, ba: 6e-5, bx: 6e-5, bt: 0.02, br: 0.02 }], [drawMouth, { mw: 5e-5, mc: 4e-5, m1: 4e-5, mo: 6e-5, mt: 0.02 }]];
 // 変わった絵だけ描き直す
 function updateFaceTex() {
   FACE.far = Math.round(sstep(1.5, 3.2, camera.position.distanceTo(_fw.setFromMatrixPosition(head.matrixWorld)) * Math.tan(camera.fov * Math.PI / 360) / 0.2493) * 4) / 4;
@@ -3010,13 +3022,13 @@ const POSEFN = {
 const GRIP = {
   edgeL: { fr: 'C', s: -1, w: [0.152, -0.063, -0.0195], F: [-0.75, 0.62, 0], B: [0, 0, -1], h: [0.08, 0.14, 0.08, 0.06, 0.14, 0.08, 0.08, 0.12, 0.1, 0.14, 0.14, 0.08, 0.26, 0, 0, 0.5] },
   edgeR: { fr: 'C', s: 1, w: [0.152, -0.063, -0.0195], F: [-0.75, 0.62, 0], B: [0, 0, -1], h: [0.08, 0.14, 0.08, 0.06, 0.14, 0.08, 0.08, 0.12, 0.1, 0.14, 0.14, 0.08, 0.26, 0, 0, 0.5] },
-  spine: { fr: 'B', w: [-0.022, -0.1195, -0.0135], F: [0.42, 0.85, -0.30], B: [-0.13, -0.27, -0.954], h: [0.54, 0.32, 0.1, 0.6, 0.3, 0.12, 0.72, 0.3, 0.1, 0.98, 0.3, 0.1, 0.16, 0.02, 0, 0.8] },
+  spine: { fr: 'B', tb: [-0.56, 0.1], w: [-0.018, -0.1195, -0.0091], F: [0.358, 0.835, -0.418], B: [-0.255, -0.343, -0.904], h: [0.6, 0.46, 0.26, 0.6, 0.6, 0.34, 0.71, 0.74, 0.42, 1.17, 0.62, 0.36, 0, 0.56, 0.5, 1] },
   rest: { fr: 'B', w: [0.190, -0.066, 0.104], F: [-0.69, 0.59, -0.42], B: [-0.32, 0.27, 0.91], h: [-0.06, 0.32, 0.1, -0.14, 0.32, 0.1, -0.16, 0.32, 0.12, 0.18, 0.34, 0.08, 0.04, 0, 0, 0.5] },
   pinch: { fr: 'B', w: [0.2, -0.1, 0.12], F: [-0.74, 0.46, -0.49], B: [-0.42, 0.26, 0.87], h: [0.9, 0.7, 0.35, 1.04, 0.8, 0.39, 1.18, 0.88, 0.42, 1.26, 0.94, 0.42, 0.6, 0.3, 0.21, 0.2], at: [0.1557, -0.0935, 0.0396] },
 };
 const U_READ = 3.7, U_LOW = 0.45, READ_HEAD = 0.21;
 // q: めくる動きの進み（1=めくっていない）、c/T: 今の見開きを読み始めてからの秒と、次にめくるまでの秒、poke: 声をかけられた時、peek: 自分から顔を上げる時
-const READ = { u: 0, q: 1, next: null, hp: READ_HEAD, hy: 0, hr: 0, gx: 0, gy: -0.0022, lid: 0.3, c: 2, T: 10, think: -1, poke: null, last: -99, n: 0, peek: -1, nextPeek: 26, tw: [V3(), V3()] };
+const READ = { u: 0, q: 1, next: null, hp: READ_HEAD, hy: 0, hr: 0, gx: 0, gy: -0.0022, lid: 0.3, c: 2, T: 10, think: -1, poke: null, last: -99, n: 0, peek: -1, nextPeek: 26, tw: [V3(), V3()], bk: 0, dn: { lid: 1.08, gy: -0.0087 }, up: { lid: 0.36, gy: 0.0003 } };   // dn: 本に目を落とした時のまぶたと瞳、up: 声をかけられて見上げた時
 const _gm = new THREE.Matrix4(), _gq = new THREE.Quaternion(), _g3 = V3();
 // 持ち方を本の座標の [手首, 指, 甲] にする
 function gripIn(G, th, out) {
@@ -3062,7 +3074,7 @@ function readPose(a, t) {
 }
 
 const newSpread = () => { READ.c = 0; READ.T = 8.3 + 3.4 * rnd(); READ.think = rnd() < 0.55 ? 1 + Math.floor(rnd() * 3) : -1; };
-function startRead() { Object.assign(READ, { u: 0, q: 1, next: null, hp: 0.06, hy: 0, hr: 0, gx: 0, gy: -0.0008, lid: 0.1, poke: null, n: 0, last: -99, peek: -1, nextPeek: 22 + 14 * rnd() }); newSpread(); READ.c = 1.7; RIB.init = false; }
+function startRead() { Object.assign(READ, { u: 0, q: 1, next: null, hp: 0.06, hy: 0, hr: 0, gx: 0, gy: -0.0008, lid: 0.1, poke: null, n: 0, last: -99, bk: 0, peek: -1, nextPeek: 22 + 14 * rnd() }); newSpread(); READ.c = 1.7; RIB.init = false; }
 // 声をかけられた（クリック・タップ）。5秒以内に3回目になると叱る
 function pokeRead(t) {
   const R = READ; if (ST.pose !== 'read' || R.next || R.u < 1.4) return; R.n = t - R.last < 5 ? R.n + 1 : 1; R.last = t; R.peek = -1;
@@ -3073,21 +3085,21 @@ function stepRead(dt, t) {
   if (R.q < 1) R.q = Math.min(1, R.q + dt / TURN * (R.next ? 2.4 : 1)); if (R.q >= 1 && RB.leaf.visible) { RB.leaf.visible = false; RB.spread = (RB.spread + 1) % 3; RBN.under = 1; }
   if (R.next) { R.poke = null; R.peek = -1; if (R.q >= 1) R.u -= dt * 1.75; if (R.u <= U_LOW) { const n = R.next; R.next = null; switchPose(n); return; } } else R.u = Math.min(U_READ, R.u + dt);
   // 顔と目：行を追って左から右へ、次の行で左へ戻る
-  let hp = READ_HEAD, hy = 0, hr = 0.02, gx = 0, gy = -0.0022, lid = 0.34, kh = 3.5, kg = 26; const reading = R.u >= U_READ - 0.5 && !R.next && !R.poke && R.peek < 0;
+  let hp = READ_HEAD, hy = 0, hr = 0.02, gx = 0, gy = R.dn.gy, lid = R.dn.lid, kh = 3.5, kg = 26; const reading = R.u >= U_READ - 0.5 && !R.next && !R.poke && R.peek < 0;
   if (reading) {
     R.c += dt; if (R.c >= R.T && R.q >= 1) { newSpread(); R.q = 0; }
     const e = clamp((R.c - 1.5) / (R.T - 1.5), 0, 0.999) * 4, line = Math.floor(e); let f = e - line; const page = line < 2 ? -1 : 1;
     if (line === R.think) f = f < 0.32 ? f * 1.7 : f < 0.86 ? 0.55 : lerp(0.55, 1, (f - 0.86) / 0.14); else f = clamp((f - 0.04) / 0.9, 0, 1);
-    const x = page * 0.52 + (Math.min(5, Math.floor(f * 6)) / 5 - 0.5) * 0.92; hy = -0.055 * page; gx = -0.0026 * x - 0.35 * hy * 0.008; gy = -0.0021 - 0.00028 * (line % 2); hp += 0.014 * (line % 2);
+    const x = page * 0.52 + (Math.min(5, Math.floor(f * 6)) / 5 - 0.5) * 0.92; hy = -0.055 * page; gx = -0.0026 * x - 0.35 * hy * 0.008; gy = R.dn.gy - 0.00028 * (line % 2); hp += 0.014 * (line % 2);
     if (line === R.think && f > 0.5 && f < 0.6) { hr = 0.05; hp += 0.012; }
-    if (R.q < 1) { hy = lerp(-0.055, 0.055, sstep(0.25, 0.7, R.q)); gx = lerp(-0.0022, 0.0024, sstep(0.3, 0.62, R.q)); gy = -0.0018; kg = 9; }
+    if (R.q < 1) { hy = lerp(-0.055, 0.055, sstep(0.25, 0.7, R.q)); gx = lerp(-0.0022, 0.0024, sstep(0.3, 0.62, R.q)); gy = R.dn.gy + 0.0003; kg = 9; }
     if (R.u >= U_READ) { R.nextPeek -= dt; if (R.nextPeek <= 0 && R.q >= 1 && R.c > 2.5 && R.T - R.c > 1) R.peek = 0; }
-  } else if (R.u < U_READ - 0.5 || R.next) { const k = sstep(0.6, 2.6, R.u); hp = lerp(0.08, READ_HEAD, k); gy = lerp(-0.0012, -0.0022, k); lid = lerp(0.12, 0.34, k); kg = 8; }
+  } else if (R.u < U_READ - 0.5 || R.next) { const k = sstep(0.6, 2.6, R.u); hp = lerp(0.08, READ_HEAD, k); gy = lerp(-0.0012, R.dn.gy, k); lid = lerp(0.12, R.dn.lid, k); kg = 8; }
   const Y = clamp(LOOK.Y, -0.6, 0.6) * LOOK.front, P = LOOK.P * LOOK.front, eye = (lim) => { gx = clamp((Y - R.hy) * 0.008, -0.0026, 0.0026); gy = clamp((R.hp - P) * 0.006, -0.0010, lim); };
   if (R.poke) {   // 読むのを止める → 少しの間 → 目だけ先に上げる → 顔がわずかに追う → 見つめる → 何事もなかったように戻る
     const p = R.poke; p.t += dt; kh = 2.6;
-    if (p.t < 0.38) { gx = R.gx; gy = R.gy; hp = R.hp; hy = R.hy; hr = R.hr; lid = 0.34; }
-    else if (p.t < p.end) { eye(p.hot ? 0.0008 : 0.0002); lid = 0; hp = p.t > 0.75 ? READ_HEAD - (p.hot ? 0.12 : 0.055) : R.hp; hy = p.t > 0.75 ? Y * (p.hot ? 0.45 : 0.22) : R.hy; }
+    if (p.t < 0.38) { gx = R.gx; gy = R.gy; hp = R.hp; hy = R.hy; hr = R.hr; lid = R.dn.lid; }
+    else if (p.t < p.end) { eye(R.up.gy); if (!p.hot) gy = R.up.gy; lid = 0; hp = p.t > 0.75 ? READ_HEAD - (p.hot ? 0.12 : 0.055) : R.hp; hy = p.t > 0.75 ? Y * (p.hot ? 0.45 : 0.22) : R.hy; }
     else if (p.t > p.end + 0.55) R.poke = null; else { eye(0.0006); lid = 0; hp = R.hp; hy = R.hy; }
   } else if (R.peek >= 0) {   // 自分から顔を上げて、かすかに微笑む
     R.peek += dt; kh = 3; if (R.peek < 3) { eye(0.0005); lid = 0; hp = 0.02 + P * 0.4; hy = Y * 0.6; hr = 0.045; } if (R.peek > 3.3) { R.peek = -1; R.nextPeek = 26 + 18 * rnd(); }
@@ -3095,13 +3107,14 @@ function stepRead(dt, t) {
   const k = 1 - Math.exp(-dt * kh), g = 1 - Math.exp(-dt * kg); R.hp += (hp - R.hp) * k; R.hy += (hy - R.hy) * k; R.hr += (hr - R.hr) * k; R.gx += (gx - R.gx) * g; R.gy += (gy - R.gy) * g; R.lid = lid;
 }
 // 読書中の表情（自動のとき）
-const _fr = {}, TIRED_LOOK = { ...EXPR.tired, lid: 0.60 };   // 目を上げてこちらを見る分だけ、瞳が隠れないようにする
+const _fr = {}, TIRED_LOOK = { ...EXPR.tired, lid: READ.up.lid };   // 目を上げてこちらを見る分だけ、瞳が隠れないようにする
 function readFace(std) {
   const R = READ; if (R.poke && R.poke.t > 0.38 && R.poke.t < R.poke.end) return R.poke.hot ? EXPR.scold : TIRED_LOOK;
-  if (R.peek > 0.5 && R.peek < 2.9) return EXPR.smile; Object.assign(_fr, std()); _fr.lid = R.lid; return _fr;
+  if (R.peek > 0.5 && R.peek < 2.9) return EXPR.smile; Object.assign(_fr, std()); _fr.lid = R.lid; _fr.dn = clamp(R.lid / R.dn.lid, 0, 1); return _fr;
 }
 // 本と紙を今の進み具合の形にする。k: 読書の重み（手が寄ってきたら本が現れ、離れる時に消える）
 function placeBook(k) {
+  { const g = sstep(2.05, 2.75, READ.u) * ST.w.read, h = armL.hand, tb = GRIP.spine.tb; h.tb.rotation.set(lerp(-0.75, tb[0], g), 0, -h.s * lerp(0.32, tb[1], g)); }   // 背を支える時だけ、左の親指の付け根を手の近くへ寄せる
   RB.g.visible = k > 0.2; if (!RB.g.visible) return;
   for (let c = 0; c < 3; c++) RB.g.position.setComponent(c, RB.g.position.getComponent(c) + ((PP[K.aL + c] - READ.tw[0].getComponent(c)) + (PP[K.aR + c] - READ.tw[1].getComponent(c))) * 0.5);
   RB.g.scale.setScalar(Math.max(k, 0.001)); const p = READ.q < 1 ? leafP(READ.q) : 0; RB.leaf.visible = READ.q < 1 && READ.q >= 0.02;
@@ -3222,10 +3235,11 @@ function animate(dt, t) {
   GZ[0] += (ft.gx - GZ[0]) * fk; GZ[1] += (ft.gy - GZ[1]) * fk;
   const rw = ST.w.read; FACE.gx = Math.round(clamp((GZ[0] + LOOK.gx) * (1 - rw) + READ.gx * rw, -0.0026, 0.0026) / 1.5e-4) * 1.5e-4; FACE.gy = Math.round(((GZ[1] + LOOK.gy) * (1 - rw) + READ.gy * rw) / 1.5e-4) * 1.5e-4;   // 細かい動きでは描き直さない
   if (ST.pose === 'read' && READ.poke && READ.poke.t < 1.5) ST.nextBlink = Math.max(ST.nextBlink, t + 0.5);   // 見つめ始めはまばたきしない
-  if (ST.blinkT < 0 && t > ST.nextBlink) { ST.blinkT = 0; }
+  const rs = ST.pose === 'read' && !READ.next && READ.u < U_READ; if (rs && READ.bk && ST.blinkT < 0) ST.nextBlink = Math.max(ST.nextBlink, t + 0.5);   // 本を上げてから読み始めるまでは1回まで
+  if (ST.blinkT < 0 && t > ST.nextBlink) { ST.blinkT = 0; if (rs) READ.bk = 1; ST.blinkN = ST.blinkGap < 1 ? 2 : 1; }
   if (ST.blinkT >= 0) {
     ST.blinkT += dt; const d = 0.16; ST.blink = Math.sin(Math.PI * clamp(ST.blinkT / d, 0, 1));
-    if (ST.blinkT > d) { ST.blinkT = -1; ST.blink = 0; ST.nextBlink = t + (rnd() < 0.2 ? 0.25 : 2.2 + rnd() * 3.2) * (FACE.wide > 0.3 ? 1.6 : 1); }
+    if (ST.blinkT > d) { ST.blinkT = -1; ST.blink = 0; ST.blinkGap = ST.blinkN < 2 && rnd() < 0.2 ? 0.25 : 2.2 + rnd() * 3.2; ST.nextBlink = t + ST.blinkGap * (FACE.wide > 0.3 ? 1.6 : 1); }   // 続けてのまばたきは2回まで。その後は2秒以上あける
   }
   FACE.open = clamp((1 - ST.blink) * (1 - PP[K.eye]), 0, 1); updateFaceTex();
 }
