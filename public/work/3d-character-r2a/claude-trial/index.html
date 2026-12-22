@@ -1256,17 +1256,20 @@ function headShape(x, y, z) {
 // 顔の立体：前後(z)だけを動かす。x, y と法線は元のなめらかな形のままなので、正面の見え方と肌の陰影は変わらない（鼻の影と光は顔の絵で描く）
 // X, Y, Z: 元の形の点(mm、頭の中心から)、u: 単位球の点
 const gz = (v) => Math.exp(-v * v);
-function faceRelief(X, Y, Z, u) {
+const chinFront = (Y) => { const q = clamp((-90 - Y) / 13.4, 0, 1); return 30 + 29.2 * Math.pow(1 - Math.pow(q, 2.6), 0.385); };   // 顎の前の線：まっすぐ下りて、先は丸く後ろへ回る
+function faceRelief(X, Y, Z, u, old) {
   const a = Math.abs(X), f = sstep(0.05, 0.42, u[2]);
   let d = 3.5 * gz(X / 5.4) * gz((Y + 45) / 9) + 4.4 * gz(X / 4.4) * gz((Y + 52.2) / 3.4);                                   // 鼻筋・鼻先
   d += gz(X / 11) * (1.6 * gz((Y + 71.6) / 2.7) + 1.4 * gz((Y + 77.6) / 2.6) - 0.9 * gz((Y + 82.5) / 3));                        // 唇、唇の下のくぼみ
   d -= 2.0 * gz(X / 12) * gz((Y + 31) / 8) + 1.7 * gz((a - 31) / 14) * gz((Y + 29) / 11) + 2.6 * gz((a - 25) / 12) * gz((Y + 70) / 13);   // 眉間、目のくぼみ、頬の下
   d += 6.4 * sstep(-78, -92, Y) * gz(X / 18);                                                                                    // あご
   // 首の前の面。元の形で首に隠れていた所は首から前へ出さない（正面から見えるあごの線を変えないため）
+  if (!old) d += gz(X / 10) * (1.5 * gz((Y + 62.5) / 4.5) + 1.7 * gz((Y + 70.2) / 3.2) + 2.2 * gz((Y + 79.8) / 2.9)) - 4.8 * gz(X / 10) * gz((Y + 34) / 9.5);   // 鼻の下・上くちびる・下くちびるを前へ、鼻の付け根を奥へ
   const nk = a < 27 ? -3.6 + Math.sqrt(729 - a * a) : -3.6 - 3 * (a - 27), over = sstep(1, 14, Z - nk);
   let z = Z + d * f * over;
   // あごの下：底を前へ寄せて、あご先から首へまっすぐ戻る線にする
-  z += Math.max(0, 49.5 - z) * sstep(-91, -97.5, Y) * gz(X / 20) * over;
+  if (old) z += Math.max(0, 49.5 - z) * sstep(-91, -97.5, Y) * gz(X / 20) * over;
+  else { const q = chinFront(Y) - X * X / 24 - z; z += 0.5 * (q + Math.sqrt(q * q + 4)) * sstep(-82, -91, Y) * sstep(32, 17, a) * over; }   // 顎の先を丸く前へ
   const low = sstep(-78, -103.5, Y); if (low > 0) z = Math.max(z, Math.min(nk - 1.5, z + 40 * low * (1 - sstep(-0.3, 0.4, u[2]))));
   return z;
 }
@@ -1607,7 +1610,7 @@ const softSq = (s, e) => Math.sqrt(0.5 * (s + Math.sqrt(s * s + e)));
 function faceFront(x, y) {
   let uy = y / 0.094, t = 0; for (let i = 0; i < 6; i++) { t = clamp((0.1 - uy) / 1.1, 0, 1); uy = y / 0.094 + 0.1 * t * t; }
   const ux = x / 0.074 / (1 - 0.38 * Math.pow(t, 1.5)), uz = softSq(1 - ux * ux - uy * uy, 0.012), Z = (uz + 0.22 * t * t * t * sstep(-0.2, 0.3, uz)) * 84;
-  return y > -0.078 ? faceRelief(x * 1000, y * 1000, Z, [ux, uy, uz]) / 1000 : Z / 1000;
+  return y > -0.078 ? faceRelief(x * 1000, y * 1000, Z, [ux, uy, uz], true) / 1000 : Z / 1000;
 }
 function hugZ(x, y, z) {
   const Y = y - 0.004, q = Y < 0 ? Y * lerp(0.55, 0.95, sstep(0.02, 0.05, Math.abs(x))) : Y, [a, b, c] = CAPR, shell = softSq(1 - (x / a) ** 2 - (q / b) ** 2, 0.004) * c;
@@ -1684,8 +1687,10 @@ const SIDE = [
   /* S4 左・耳の後ろ（リボンの下） */ [[0.95, 1.3, -0.002], [1.42, 0.55, 0.0], [1.62, 0.1, 0.0], [1.74, -0.3, 0.001], [1.80, -0.7, 0.004]],
   /* S5 左・耳の前まで届く短い束 */ [[0.82, 1.3, -0.002], [1.14, 0.74, 0.002], [1.25, 0.42, 0.003], [1.25, 0.18, 0.003], [1.18, -0.02, 0.002], [1.06, -0.2, 0.001]],
   /* S7 右・あごの後ろ：首のすき間をふさぐ（頭の中心からの位置 mm） */ [[-24, 98, -8], [-66, 62, -10], [-84, 14, -6], [-85, -34, 1], [-80, -70, 8], [-74, -98, 13], [-66, -118, 17]],
+  /* S8 左・こめかみから耳の前へ（花とリボンの後ろ） */ [[0.90, 1.3, -0.002], [1.32, 0.62, 0.001], [1.40, 0.30, 0.002], [1.39, 0.08, 0.003], [1.34, -0.12, 0.003], [1.24, -0.34, 0.002]],
+  /* S9 左・耳の上から耳の後ろへ */ [[1.10, 1.3, -0.002], [1.46, 0.62, 0.001], [1.52, 0.28, 0.003], [1.52, 0.05, 0.005], [1.56, -0.14, 0.006], [1.68, -0.40, 0.004]],
 ];
-SIDE.forEach((c, i) => headTaba(c.map(([az, el, lf]) => (Math.abs(az) > 3.2 || Math.abs(el) > 3.2 ? V3(az / 1000, el / 1000, lf / 1000) : scalp(az, el, lf)).add(HC)), [[6, 12, 10.5, 5, 0.4], [6, 12.5, 10, 4.4, 0.4], [6, 13, 13, 9.5, 5.5, 0.4], [6, 12.5, 10, 4.4, 0.4], [5, 12, 12, 9, 5, 0.4], [5, 14, 17, 17, 15, 9, 0.6]][i], { lin: 0.85, grow: 0.34, seed: 23 + i * 2.3, tone: 0.09, sw: 1.6, n: 26, line: 0.55, hug: i !== 3 && i !== 5 }));
+SIDE.forEach((c, i) => headTaba(c.map(([az, el, lf]) => (Math.abs(az) > 3.2 || Math.abs(el) > 3.2 ? V3(az / 1000, el / 1000, lf / 1000) : scalp(az, el, lf)).add(HC)), [[6, 12, 10.5, 5, 0.4], [6, 12.5, 10, 4.4, 0.4], [6, 13, 13, 9.5, 5.5, 0.4], [6, 12.5, 10, 4.4, 0.4], [5, 12, 12, 9, 5, 0.4], [5, 14, 17, 17, 15, 9, 0.6], [5, 12, 13, 11, 6.5, 0.4], [5, 12, 13, 11, 7, 0.4]][i], { lin: 0.85, grow: 0.34, seed: 23 + i * 2.3, tone: 0.09, sw: 1.6, n: 26, line: 0.55, hug: i !== 3 && i < 5 }));
 MAT.hair.uniforms.uHead.value.makeTranslation(-HC.x, -HC.y, -HC.z);
 headHair.build(head, MAT.hair);
 // 前髪が額と頬に落とす影：頭に沿う束を正面から写し、少し下へずらして、ふちをぼかす（待機の形で1回だけ作る）
@@ -2729,35 +2734,34 @@ for (const R of SKIRTS) R.S.update(); bakeSkirtShade();
 // 髪飾り（花＋平たい黒い布の蝶結び＋ひだのある白い垂れ布）
 const ORN = { ribbons: [] };
 {
-  const fl = makeDaisy(head, 0.0335);
-  fl.position.set(0.0965, 0.121, 0.044); fl.quaternion.setFromUnitVectors(V3(0, 0, 1), V3(0.44, 0.12, 0.89).normalize());
-  const og = new THREE.Group(); head.add(og); og.position.set(0.107, 0.084, 0.005);
-  // 蝶結びの面は前寄りの外向き。正面・斜め・横のどこからも形が見える
-  const n = V3(Math.sin(0.55), 0.05, Math.cos(0.55)).normalize(), xa = V3(0, 1, 0).cross(n).normalize();
+  // 花の中心を原点、花の面を xy とする座標で全部作る。横 u: 外向き、縦 v: 上、n: 手前
+  const og = new THREE.Group(); head.add(og); og.position.set(0.0772, 0.121, 0.0550);
+  const n = V3(Math.sin(0.66), 0.06, Math.cos(0.66)).normalize(), xa = V3(0, 1, 0).cross(n).normalize();
   og.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, n.clone().cross(xa), n));
-  // 輪：結び目から出て外で折り返し、裏へ戻る1枚の布。a: 向き、L: 長さ、w: 幅、d: ふくらみ
-  for (const [a, L, w, d, z] of [[-0.42, 0.040, 0.042, 0.010, 0.003], [Math.PI + 1.22, 0.034, 0.036, 0.0085, 0.004]]) {
+  makeDaisy(og, 0.0335);
+  // 蝶結びの輪：花の裏の結び目から出て外で折り返し、裏へ戻る1枚の布。a: 向き、L: 長さ、w: 幅、d: ふくらみ、k: 先のたれ
+  const KX = 0.017, KY = -0.014;
+  for (const [a, L, w, d, z, k] of [[-0.42, 0.055, 0.036, 0.0075, -0.0070, 0.010], [-1.42, 0.053, 0.028, 0.0062, -0.0040, 0]]) {
     const c = Math.cos(a), s = Math.sin(a);
     staticGrid(og, 15, 33, 0.0013, (u, v) => {
       const q = 2 * u - 1, m = Math.sin(Math.PI * v), e = Math.pow(m, 0.8) * L * (1 + 0.05 * q * q), hw = lerp(0.005, w * 0.5, Math.pow(m, 0.75)) * (1 - 0.06 * Math.sin(TAU * v));
-      const y = q * hw, dz = d * Math.sin(TAU * v) * (0.75 + 0.25 * Math.cos(q * 2)) + z + 0.0022 * Math.cos(q * 7) * (1 - m) + 0.0012 * Math.cos(q * 5 + 1) * m * Math.cos(Math.PI * v);
-      return V3(c * e - s * y, s * e + c * y, dz);
+      const y = q * hw, dz = d * Math.sin(TAU * v) * (0.75 + 0.25 * Math.cos(q * 2)) * sstep(0.2, 0.6, e / L) + z + (0.0016 * Math.cos(q * 7) * (1 - m) + 0.0014 * Math.cos(q * 5 + 1) * m * Math.cos(Math.PI * v)) * sstep(0.15, 0.5, e / L);
+      return V3(KX + c * e - s * y, KY + s * e + c * y - k * (e / L) ** 2, dz);
     }, MAT.ribbonB, { fold: { du: 2, gain: 1.2, back: 0.35 }, trim: { u0: 1, u1: 1 }, shade: (u, v) => 0.55 * Math.pow(1 - Math.sin(Math.PI * v), 2.5), ol: LINE.black, olc: LINE.blackC, olb: 0.002 });
   }
-  part(og, dressGeo(loft([{ y: 0.0075, rx: 0.0052, rz: 0.004 }, { y: 0.005, rx: 0.0064, rz: 0.0062 }, { y: -0.005, rx: 0.0064, rz: 0.0062 }, { y: -0.0075, rx: 0.0052, rz: 0.004 }], { seg: 30, sub: 3, rf: (th) => 1 + 0.05 * Math.cos(th * 9) }), 31, { du: 1, gain: 1.4 }), MAT.black, { p: [0.001, -0.001, 0.0075], r: [0, 0, 0.16], ol: LINE.black, olc: LINE.blackC, olb: 0.001 });
   // 垂れる布。x0→x1: 上端→裾の中心、w0→w1: 幅、len: 左右の端の長さ、n: ひだの数、k: ひだの深さ
   const defs = [
-    { x0: 0.003, x1: 0.012, w0: 0.024, w1: 0.054, len: [0.108, 0.128], z: [-0.007, -0.003], n: 3, k: 0.006, lat: 0.55, mat: MAT.ivory, nu: 49 },
-    { x0: 0.0, x1: -0.012, w0: 0.016, w1: 0.034, len: [0.100, 0.094], z: [-0.002, 0.003], n: 2, k: 0.0042, lat: 0.5, mat: MAT.ivory, nu: 29 },
-    { x0: -0.002, x1: -0.008, w0: 0.014, w1: 0.034, len: [0.074, 0.070], z: [0.002, 0.009], n: 1, k: 0.0022, lat: 0.2, mat: MAT.ribbonB, nu: 13, blk: 1, trim: { u0: 1, u1: 1 } },
-    { x0: 0.004, x1: 0.025, w0: 0.014, w1: 0.036, len: [0.074, 0.062], z: [0.001, 0.0065], n: 1, k: -0.0022, lat: 0.2, mat: MAT.ribbonB, nu: 13, blk: 1, trim: { u0: 1, u1: 1 } },
+    { x0: KX + 0.004, x1: 0.052, w0: 0.014, w1: 0.040, len: [0.150, 0.138], z: [-0.0110, -0.0010], n: 2, k: 0.0050, lat: 0.55, mat: MAT.ivory, nu: 37 },
+    { x0: KX - 0.002, x1: 0.0245, w0: 0.012, w1: 0.033, len: [0.121, 0.127], z: [-0.0092, -0.0030], n: 2, k: 0.0040, lat: 0.5, mat: MAT.ivory, nu: 33 },
+    { x0: KX + 0.003, x1: 0.058, w0: 0.012, w1: 0.034, len: [0.088, 0.074], z: [-0.0070, -0.0040], n: 1, k: -0.0022, lat: 0.2, mat: MAT.ribbonB, nu: 13, blk: 1, trim: { u0: 1, u1: 1 } },
+    { x0: KX, x1: 0.0305, w0: 0.012, w1: 0.031, len: [0.092, 0.089], z: [-0.0060, -0.0010], n: 1, k: 0.0022, lat: 0.2, mat: MAT.ribbonB, nu: 13, blk: 1, trim: { u0: 1, u1: 1 } },
   ];
   for (const d of defs) {
     const nu = d.nu, nv = 14, S = new SolidGrid(nu, nv, 0.0013, { fold: { du: d.blk ? 2 : 3, gain: d.blk ? 1.2 : 1.7, back: 0.4 }, trim: d.trim, shade: (u, v) => 0.5 * Math.pow(1 - v, 3) + (d.blk ? 0 : 0.26 * sstep(0.85, 0.5, v)) });
     const rest = new Float32Array(nu * nv * 3);
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const u = i / (nu - 1), v = j / (nv - 1), q = 2 * u - 1, a = 0.35 + 0.65 * Math.pow(v, 0.7), [lat, dep] = flute(d.n * Math.PI * u * 2 + 0.6 * Math.sin(u * 4), d.lat), W = lerp(d.w0, d.w1, Math.pow(v, 0.8));
-      const x = lerp(d.x0, d.x1, Math.pow(v, 0.85)) + q * W * 0.5 + W / (d.n * TAU) * a * lat, y = -0.002 - v * (lerp(d.len[0], d.len[1], u) + (d.blk ? 0.005 * Math.abs(q) : 0.0025 * dep)), z = lerp(d.z[0], d.z[1], v) + d.k * a * dep;
+      const x = lerp(d.x0, d.x1, Math.pow(v, 0.85)) + q * W * 0.5 + W / (d.n * TAU) * a * lat, y = KY + 0.002 - v * (lerp(d.len[0], d.len[1], u) + (d.blk ? 0.005 * Math.abs(q) : 0.0025 * dep)), z = lerp(d.z[0], d.z[1], d.blk ? v : v ** 4) + d.k * a * dep;
       rest.set([x, y, z], (j * nu + i) * 3);
     }
     S.P.set(rest); part(og, S.geo, d.mat, { ol: d.blk ? LINE.black : LINE.ivory, olc: d.blk ? LINE.blackC : LINE.ivoryC, olb: 0.001, cull: false });
@@ -3115,16 +3119,32 @@ function baseIdle(a, t) {
   a.set([0, -0.022 * sw, 0.03, -0.02], K.legL); a.set([0, -0.022 * sw, 0.03, -0.02], K.legR);
   a[K.shL] = a[K.shR] = 0.003 * br;
 }
-// 歩く足の角度（+でつま先が下）。q: 0=かかとが着く → 0.12 足裏がつく → 0.3 かかとが上がり始める → 0.58 つま先が離れる → 1
-const FOOT_PITCH = [[0, -0.27], [0.06, -0.10], [0.12, 0], [0.28, 0.01], [0.40, 0.17], [0.50, 0.46], [0.58, 0.74], [0.68, 0.70], [0.79, 0.26], [0.89, -0.16]];
+// 歩く足の角度（+でつま先が下）。q: 0=かかとが着く → 0.10 足裏がつく → 0.3 かかとが上がり始める → 0.5 反対の足が着く → 0.565 つま先が離れる → 1
+const FOOT_PITCH = [[0, -0.27], [0.05, -0.11], [0.10, 0], [0.30, 0.005], [0.40, 0.10], [0.50, 0.31], [0.565, 0.70], [0.67, 0.68], [0.79, 0.24], [0.90, -0.18]], TOE_OFF = 0.565;
 function loopKey(T, q) {
   const n = T.length; let i = n - 1; while (i > 0 && T[i][0] > q) i--;
   const at = (k) => { const m = Math.floor(k / n), [x, y] = T[((k % n) + n) % n]; return [x + m, y]; }, [x0, a] = at(i), [x1, b] = at(i + 1), h = x1 - x0, t = (q - x0) / h, sl = (k) => { const c = at(k - 1), d = at(k + 1), e = at(k), g0 = (e[1] - c[1]) / (e[0] - c[0]), g1 = (d[1] - e[1]) / (d[0] - e[0]); return g0 * g1 <= 0 ? 0 : 2 * g0 * g1 / (g0 + g1); };
   const t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * h * sl(i) + (3 * t2 - 2 * t3) * b + (t3 - t2) * h * sl(i + 1);
 }
+// 足首の前後の位置（脚の付け根から）。着いている間は、床につく点（かかと→足裏→つま先）が一定の速さで後ろへ送られ、離れたら前へ戻る
+const footU = (() => {
+  const st = (q) => { const f = loopKey(FOOT_PITCH, q), c = Math.cos(f), n = Math.sin(f); let m = 9, o = 0; for (const [, y, z] of SOLE_PT) if (y * c - z * n < m) { m = y * c - z * n; o = z - y * n - z * c; } return 0.2547 - 1.03 * q + o; };
+  let K4 = null;
+  return (q) => {
+    if (q < TOE_OFF) return st(q);
+    if (!K4) K4 = [st(TOE_OFF), (st(TOE_OFF) - st(TOE_OFF - 0.004)) / 0.004, st(0), (st(0.004) - st(0)) / 0.004];
+    const h = 1 - TOE_OFF, t = (q - TOE_OFF) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * K4[0] + (t3 - 2 * t2 + t) * h * K4[1] + (3 * t2 - 2 * t3) * K4[2] + (t3 - t2) * h * K4[3];
+  };
+})();
+const _wh = new THREE.Matrix4(), _wm = new THREE.Matrix4(), _we = new THREE.Euler();
+// 待機中の首のかしげ：17秒ごとに1回あるかないか。約2度、1秒半ほどでまっすぐに戻る
+function headTilt(t) { const c = Math.floor(t / 17), u = t - c * 17, r = Math.abs(Math.sin(c * 78.233 + 1.7) * 43758.5453) % 1, st = 9 + 5 * r; return (r > 0.6 ? 1 : r > 0.25 ? -1 : 0) * 0.036 * sstep(st, st + 0.8, u) * sstep(st + 2.5, st + 1.6, u); }
 const POSEFN = {
   idle(a, t) {
     baseIdle(a, t); restArmR(a, t);
+    // 頭はまっすぐ立て、首を少し引いて顎を軽く引く。左右の傾きは普段0で、たまに短く小さくだけ傾ける
+    sv(a, K.neck, -0.035, 0, 0); a[K.head] = 0.068 + 0.008 * Math.sin(t * 0.37); a[K.head + 2] = headTilt(t) - a[K.hips + 2] - a[K.spine + 2] - a[K.chest + 2];
     const s = Math.sin(t * 0.5);
     armSet(a, K.aL, [0.243 + 0.006 * s, -0.314, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.1, 0, -1], [0.32, -1, 0.06], [1, 0.05, -0.15], HP.relax);
   },
@@ -3142,15 +3162,21 @@ const POSEFN = {
     sv(a, K.hips, 0.03, 0.07 * s, 0.035 * c);
     sv(a, K.spine, 0.04, -0.04 * s, -0.02 * c); sv(a, K.chest, 0.02 + 0.01 * Math.sin(ph * 2), -0.03 * s, -0.01 * c);
     sv(a, K.neck, 0.0, 0.03 * s, 0); sv(a, K.head, 0.02, 0.02 * s, 0.04 * c + 0.04);
-    const dropY = 0.0145 - 0.0105 * Math.cos(ph * 2);      // 腰の下がり：両足が着く時に低く、片足で立つ時に高い
-    for (const [k, p] of [[K.legL, ph], [K.legR, ph + Math.PI]]) {
-      const hx0 = -A * Math.sin(p) - 0.03, kn0 = 0.06 + 0.7 * Math.pow(Math.max(0, Math.cos(p)), 1.3), u = -(LL1 * Math.sin(hx0) + LL2 * Math.sin(hx0 + kn0));   // 足首の前後の位置は今までどおり
-      const q = ((p - Math.PI / 2) / TAU % 1 + 1) % 1, fp = loopKey(FOOT_PITCH, q), up = q > 0.58 ? 0.034 * Math.pow(Math.sin(Math.PI * (q - 0.58) / 0.42), 1.3) : 0;
-      let low = 9; for (const [, y, z] of SOLE_PT) low = Math.min(low, y * Math.cos(fp) - z * Math.sin(fp));
-      const v = 0.865 - dropY + low - up, L = Math.min(Math.hypot(u, v), LL1 + LL2 - 0.0006), kn = Math.PI - Math.acos(clamp((LL1 * LL1 + LL2 * LL2 - L * L) / (2 * LL1 * LL2), -1, 1));
-      const hx = Math.atan2(-u, v) - Math.atan2(LL2 * Math.sin(kn), LL1 + LL2 * Math.cos(kn));
-      a.set([hx, 0, kn, fp - hx - kn - 0.03], k);
+    const ry = -0.0196 + 0.0085 * Math.cos(ph * 2 - 0.41);      // 体の高さ：両足が着く間がいちばん低く、片足で立つ時に高い（上下の幅17mm）
+    _wh.makeRotationFromEuler(_we.set(a[K.hips], a[K.hips + 1], a[K.hips + 2])).setPosition(hips.position);
+    let len = 0;
+    for (const [k, p, sd] of [[K.legL, ph, 1], [K.legR, ph + Math.PI, -1]]) {
+      const q = ((p - Math.PI / 2) / TAU % 1 + 1) % 1, fp = loopKey(FOOT_PITCH, q), u = footU(q), up = q > TOE_OFF ? 0.034 * Math.pow(Math.sin(Math.PI * (q - TOE_OFF) / (1 - TOE_OFF)), 1.2) : 0;
+      let v = 0.75, hx = 0, kn = 0, r = 0;
+      for (let i = 0; i < 5; i++) {      // 靴底のいちばん低い点が、決めた高さに来るまで、膝と足首を合わせる
+        const L = Math.min(Math.hypot(u, v), LL1 + LL2 - 0.0006); kn = Math.PI - Math.acos(clamp((LL1 * LL1 + LL2 * LL2 - L * L) / (2 * LL1 * LL2), -1, 1));
+        hx = Math.atan2(-u, v) - Math.atan2(LL2 * Math.sin(kn), LL1 + LL2 * Math.cos(kn));
+        _sfm.copy(_wh).multiply(_wm.makeRotationFromEuler(_we.set(hx, 0, -a[K.hips + 2])).setPosition(sd * 0.085, -0.055, 0)).multiply(_wm.makeRotationX(kn).setPosition(0, -LL1, 0));
+        const e = _sfm.elements; r = Math.atan2(e[9], e[10]) + fp; v += soleLow(e, r) + ry - up - 0.0012;
+      }
+      a.set([hx, 0, kn, r], k); len = Math.max(len, legLen(hx, kn));
     }
+    a[K.root + 1] = ry + LL1 + LL2 - len;
     a[K.shL] = a[K.shR] = 0;
     armSet(a, K.aR, [-0.232, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph)], [-0.4, 0, -1], [-0.1, -1, 0.1 + 0.4 * Math.sin(ph)], [-1, 0.05, -0.15], HP.relax);
     armSet(a, K.aL, [0.232, -0.305 + 0.02 * Math.abs(s), 0.03 + 0.14 * Math.sin(ph + Math.PI)], [0.4, 0, -1], [0.1, -1, 0.1 + 0.4 * Math.sin(ph + Math.PI)], [1, 0.05, -0.15], HP.relax);
@@ -3379,7 +3405,7 @@ function updateLook(dt, t) {
   const yaw = Math.atan2(_lk.x, _lk.z), front = sstep(1.7, 1.0, Math.abs(yaw)), w = (ST.w.idle + ST.w.wave) * front; LOOK.front = front;
   const aw = ST.w.idle / Math.max(0.01, ST.w.idle + ST.w.wave), c = Math.floor(t / 7.5), u = t - c * 7.5, r = Math.abs(Math.sin(c * 12.9898 + 4.1) * 43758.5453) % 1, st = 3.2 + 2 * r, away = c > 0 || t > 3 ? aw * sstep(st, st + 0.12, u) * sstep(st + 1.5, st + 1.3, u) : 0, sd = r > 0.5 ? 1 : -1;
   const Y = LOOK.Y = clamp(yaw, -0.5, 0.5), P = LOOK.P = clamp(Math.asin(clamp(-_lk.y, -1, 1)), -0.2, 0.2), k = LOOK.n ? 1 - Math.exp(-dt * 4) : 1, ke = LOOK.n ? 1 - Math.exp(-dt * 16) : 1; LOOK.n = true;
-  LOOK.y += ((Y * 0.6 + 0.04 * sd * away) * w - LOOK.y) * k; LOOK.p += (P * 0.35 * w - LOOK.p) * k;
+  LOOK.y += ((Y * 0.6 + 0.04 * sd * away) * w - LOOK.y) * k; LOOK.p += (P * lerp(0.35, 0.12, aw) * w - LOOK.p) * k;
   // 頭で向ききれない分を目で補う
   LOOK.gx += (clamp((Y - LOOK.y) * 0.008 * (1 - away) + 0.0021 * sd * away, -0.0024, 0.0024) * w - LOOK.gx) * ke; LOOK.gy += ((clamp((LOOK.p - P) * 0.006, -0.0007, 0.0007) - 0.0006 * away) * w - LOOK.gy) * ke;
   const h = (ST.w.idle + ST.w.wave) * front; PP[K.head] = lerp(PP[K.head], PP[K.head] * 0.4 + LOOK.p, h); PP[K.head + 1] = lerp(PP[K.head + 1], PP[K.head + 1] * 0.4 + LOOK.y, h);
