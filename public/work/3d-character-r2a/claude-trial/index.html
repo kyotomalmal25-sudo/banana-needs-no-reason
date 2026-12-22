@@ -36,6 +36,7 @@
     <button data-pose="surprise">驚く</button>
     <button data-pose="bow">お辞儀</button>
     <button data-pose="check">確認中</button>
+    <button data-pose="read">読書</button>
   </div>
   <div class="row"><span class="lab">表情</span>
     <button data-expr="auto" class="on">自動</button>
@@ -433,8 +434,8 @@ void main(){
   s += 0.10*hline(x + 3.0, sd + 2.3, 9.0, 0.38, vU.z + 0.3);
   vec3 vd = normalize(vR), pr = vP - dot(vP, vd)*vd;                          // 頭：画面で見た輪郭に近い所ほど明るく
   float bh = smoothstep(0.88, 1.06, length(pr/vec3(0.092, 0.102, 0.102)))*smoothstep(-0.25, 0.6, pr.y/max(length(pr), 1e-4));
-  float bl = mix(0.75*backlight(n, v)*smoothstep(0.5, 0.12, vH.x), 0.85*bh, hd);
-  gl_FragColor = vec4(mix(ramp(s), vec3(1.0, 0.86, 0.66), 0.80*bl), 1.0);
+  float bl = mix(0.75*backlight(n, v)*smoothstep(0.5, 0.12, vH.x), 0.42*bh, hd);
+  gl_FragColor = vec4(mix(ramp(s + 0.62*bl*(1.0 - 0.45*smoothstep(0.5, 0.1, s))), vec3(1.0, 0.86, 0.66), 0.35*bl*smoothstep(0.35, 0.75, s)), 1.0);
 }`;
 // 色の段階（濃い赤茶 → 橙 → 淡い橙）。参照画像・パーツ24の階調から
 const HAIR_RAMP = [0x6e2412, 0x963c1d, 0xc4552c, 0xea7642, 0xf7945b, 0xffcfa0];
@@ -1897,7 +1898,31 @@ function updateFrontDepth() {
     tri(a, b, d); tri(b, e, d);
   }
 }
+// 胸とコルセットの前面の奥行き表（動かない形なので最初に一度だけ作る）。読書の間、腕と胴のあいだを通る髪が胴に入らないようにする
+const BF = { x0: -0.2, y0: -0.42, c: 0.008, nx: 51, ny: 74, z: null };
+function buildBodyFront() {
+  const { x0, y0, c, nx, ny } = BF, z = BF.z = new Float32Array(nx * ny).fill(-1), v = [V3(), V3(), V3()], inv = new THREE.Matrix4().copy(chest.matrixWorld).invert(), m = new THREE.Matrix4();
+  const add = (o) => {
+    const p = o.geometry.attributes.position, ix = o.geometry.index; m.multiplyMatrices(inv, o.matrixWorld);
+    for (let k = 0, n = ix ? ix.count : p.count; k < n; k += 3) {
+      for (let e = 0; e < 3; e++) { v[e].fromBufferAttribute(p, ix ? ix.getX(k + e) : k + e).applyMatrix4(m); v[e].x = (v[e].x - x0) / c; v[e].y = (v[e].y - y0) / c; }
+      const [a, b, d] = v; if (Math.max(a.z, b.z, d.z) < 0) continue; const den = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x); if (Math.abs(den) < 1e-6) continue;
+      for (let j = Math.max(0, Math.ceil(Math.min(a.y, b.y, d.y))); j <= Math.min(ny - 1, Math.floor(Math.max(a.y, b.y, d.y))); j++) for (let i = Math.max(0, Math.ceil(Math.min(a.x, b.x, d.x))); i <= Math.min(nx - 1, Math.floor(Math.max(a.x, b.x, d.x))); i++) {
+        const s = ((i - a.x) * (d.y - a.y) - (j - a.y) * (d.x - a.x)) / den, t = ((b.x - a.x) * (j - a.y) - (b.y - a.y) * (i - a.x)) / den; if (s < -0.01 || t < -0.01 || s + t > 1.01) continue;
+        const e = a.z + s * (b.z - a.z) + t * (d.z - a.z), q = j * nx + i; if (e > z[q]) z[q] = e;
+      }
+    }
+  };
+  chest.children.forEach((o, i) => { if (o.isMesh && i < 12 && o.material === MAT.ivory && o.geometry.attributes.position.count > 3000) add(o); });
+  spine.children.forEach((o) => { if (o.isMesh && o.material === MAT.corset) add(o); });
+}
 function frontDepth(x, y) {
+  const a = capeDepth(x, y); if (ST.w.read < 0.02) return a; if (!BF.z) buildBodyFront();
+  const { x0, y0, c, nx, ny, z } = BF, fx = (x - x0) / c, fy = (y - y0) / c, i = Math.floor(fx), j = Math.floor(fy); if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return a;
+  const q = j * nx + i, u = fx - i, v = fy - j, d = Math.min(z[q], z[q + 1], z[q + nx], z[q + nx + 1]) < 0 ? Math.max(z[q], z[q + 1], z[q + nx], z[q + nx + 1]) : (z[q] * (1 - u) + z[q + 1] * u) * (1 - v) + (z[q + nx] * (1 - u) + z[q + nx + 1] * u) * v;
+  return Math.max(a, d < 0 ? -1 : d + 0.004);
+}
+function capeDepth(x, y) {
   const { x0, y0, c, nx, ny, z } = FD, fx = (x - x0) / c, fy = (y - y0) / c, i = Math.floor(fx), j = Math.floor(fy);
   if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return -1;
   const q = j * nx + i, a = z[q], b = z[q + 1], d = z[q + nx], e = z[q + nx + 1], u = fx - i, v = fy - j;
@@ -1926,8 +1951,10 @@ function capePush(p, margin, k0, limit) {
 }
 // 腕・袖口・本から押し出す。N: 束の外向き。腕が束を通り抜けて反対側へ押さないように、いつも外側へ逃がす
 const _pn = V3(), _x = V3(), _e = V3(), _hg = V3(), _in = V3();
-function capsPush(p, extra, N) {
-  for (const c of COLL.caps) {
+const _cross = V3(); let crossSd = 0;   // 0 でない時：その側の束が、前へ出した腕を体の側へよける
+function capsPush(p, extra, N0) {
+  let ci = 0; for (const c of COLL.caps) {
+    const own = (ci & 1 ? -1 : 1) === crossSd, N = crossSd && (!own || ci > 1) ? _cross.set(crossSd * (own ? -0.45 : 0.45), 0, -0.9) : N0; ci++;
     _cab.subVectors(c.b, c.a); const l2 = _cab.lengthSq(); if (l2 < 1e-8) continue;
     const t = clamp(_cd.subVectors(p, c.a).dot(_cab) / l2, 0, 1);
     _cd.copy(c.a).addScaledVector(_cab, t); _cd.subVectors(p, _cd);
@@ -1940,7 +1967,7 @@ function capsPush(p, extra, N) {
 }
 // 房 F の i 番目の輪を、今の位置＋ off から見て、体や布の外へ出すのに要る移動量を out に足す。主役の束の中心と両端の3点で調べ、いちばん大きい量を使う
 function ringPush(F, i, off, out) {
-  const L = F.parts[0].L, T = L.T[i], N = F.inner ? _in.set(-F.sd, 0, 0.25) : F.N[i], h = F.half[i]; let best = 0; _x.copy(F.X[i]); _x.addScaledVector(L.O[i], -_x.dot(L.O[i])).normalize(); _e.set(0, 0, 0);
+  const L = F.parts[0].L, T = L.T[i], N = F.inner ? _in.set(-F.sd, 0, 0.25) : F.N[i], h = F.half[i]; let best = 0; crossSd = F.front && ST.w.read > 0.02 ? F.sd : 0; _x.copy(F.X[i]); _x.addScaledVector(L.O[i], -_x.dot(L.O[i])).normalize(); _e.set(0, 0, 0);
   for (let e = -1, q = F.parts.length; e <= q; e++) {   // e=-1,0,1: 主役の端・中心・端、2以上: 割れたほかの束の中心
     let m = T * (e ? 0.6 : 1); const M = e > 1 ? F.parts[e - 1].L : L; if (i >= M.n) continue;
     if (e > 1) { _fm.copy(M.C[i]).add(off); m = M.T[i] * 0.5 + M.W[i] * 0.5; } else _fm.copy(L.C[i]).add(off).addScaledVector(_x, e * h);
@@ -1950,7 +1977,7 @@ function ringPush(F, i, off, out) {
     capePush(_fp, m + 0.005, F.k0[i], F.front ? 0.03 : 0.2); skirtPush(_fp, m); _fp.sub(_fm);
     const l = _fp.lengthSq(); if (l > best) { best = l; _e.copy(_fp); }
   }
-  if (best > 0) out.add(_e); return best;
+  crossSd = 0; if (best > 0) out.add(_e); return best;
 }
 // 肩の前の束：腕を上げた時に、外側（腕の手前）と内側（胸の側）のどちらへ逃がすと近いかを選ぶ
 function pickSide(F) {
@@ -1959,7 +1986,7 @@ function pickSide(F) {
     if (F.wHead[i] > 0.9) continue;
     capsPush(_fp.copy(L.C[i]), L.W[i] * 0.8 + 0.003, k ? _in.set(-F.sd, 0, 0.25) : F.N[i]); const l = _fp.sub(L.C[i]).length(); if (l > m[k]) { m[k] = l; hit = true; }
   }
-  if (!hit) F.inner = false; else if (F.inner ? m[0] < m[1] * 0.6 : m[1] < m[0] * 0.8) F.inner = !F.inner;
+  if (ST.w.read > 0.05) F.inner = true; else if (!hit) F.inner = false; else if (F.inner ? m[0] < m[1] * 0.6 : m[1] < m[0] * 0.8) F.inner = !F.inner;
 }
 // 肩の前の束の仕上げ：束の断面の中心と両端がケープの面より手前に来るまで前へ出す。前後の輪へは、折れて見えない傾きで広げる
 function liftFront(F, up, down) {
@@ -2633,6 +2660,7 @@ MAT.cover = toonMat(0x3c2b26, { s1: 0x2c1f1b, s2: 0x1f1513, rim: 0.4, rimC: 0xa8
   for (const s of [1, -1]) part(book, G.box(W + 0.004, H + 0.004, ct), MAT.cover, { p: [0.002, 0, s * (D / 2 - ct / 2)], ol: 0.7, olc: 0x120a08, smooth: true });
   part(book, new THREE.CylinderGeometry(D / 2 + 0.0005, D / 2 + 0.0005, H + 0.004, 16, 1, true, Math.PI, Math.PI), MAT.cover, { p: [-W / 2 + 0.002, 0, 0], ol: 0.7, olc: 0x120a08 });
   part(book, G.box(W - 0.006, H - 0.006, D - 2 * ct), MAT.pages, { p: [0.002, 0, 0], ol: 0.5, smooth: true });
+  BOOK.part = [book.children.length];
   const bar = (w, h, x, y, z) => part(book, G.box(w, h, 0.0012), MAT.goldB, { p: [x, y, z], ol: 0, shadow: false });
   const zf = D / 2 + 0.0004;
   for (const [iw, ih, th] of [[W - 0.022, H - 0.022, 0.0024], [W - 0.034, H - 0.034, 0.0012]]) {
@@ -2659,6 +2687,7 @@ MAT.cover = toonMat(0x3c2b26, { s1: 0x2c1f1b, s2: 0x1f1513, rim: 0.4, rimC: 0xa8
     }
     part(book, mergeGeos(tubes), MAT.goldB, { ol: 0, shadow: false });
   }
+  BOOK.part.push(book.children.length);
   // 紋章の上下の百合飾り（中央の葉＋左右へ反る葉＋帯）
   for (const sy of [-1, 1]) {
     part(book, G.sphere(0.003, 8, 6), MAT.goldB, { p: [0.002, sy * 0.05, zf], s: [0.8, 2.3, 0.35], ol: 0, shadow: false });
@@ -2667,6 +2696,7 @@ MAT.cover = toonMat(0x3c2b26, { s1: 0x2c1f1b, s2: 0x1f1513, rim: 0.4, rimC: 0xa8
     part(book, G.sphere(0.002, 6, 5), MAT.goldB, { p: [0.002, sy * 0.0375, zf], s: [0.7, 1.3, 0.35], ol: 0, shadow: false });
   }
   const em = makeFlower(book, 0.027, { flat: 0.35, ol: 0.4, shadow: false }); em.position.set(0.002, 0.002, zf + 0.001);
+  BOOK.part.push(book.children.length);
   for (const y of [-0.068, -0.058, 0.058, 0.068]) {
     part(book, G.torus(D / 2 + 0.0012, 0.0011, 5, 16, Math.PI), MAT.goldB, { p: [-W / 2 + 0.002, y, 0], r: [Math.PI / 2, 0, Math.PI / 2], ol: 0, shadow: false });
   }
@@ -2684,9 +2714,10 @@ MAT.ribbon = toonMat(0xf07a2e, { s1: 0xd45a1e, s2: 0xa9421a, side: THREE.DoubleS
 RIB.mesh = part(scene, RIB.S.geo, MAT.ribbon,{ ol: 0.6, olc: 0x6a2a10, cull: false });
 const _ra = V3(), _rx = V3(), _rn = V3(), _rl = V3(), _g = V3(0, -9.8, 0);
 function updateRibbon(dt) {
+  const rd = RB.g.visible && !book.visible, bk = rd ? RB.g : book; if (rd !== RIB.rd) { RIB.rd = rd; RIB.init = false; RIB.seg = rd ? 0.0042 : 0.0115; }
   book.updateMatrixWorld(true);
-  _ra.copy(RIB.anchor).applyMatrix4(book.matrixWorld);
-  _rx.set(1, 0, 0).transformDirection(book.matrixWorld);
+  _ra.copy(rd ? RB.rib : RIB.anchor).applyMatrix4(bk.matrixWorld);
+  _rx.set(1, 0, 0).transformDirection(bk.matrixWorld);
   if (!RIB.init) { for (let i = 0; i < RIB.n; i++) { RIB.p[i].copy(_ra); RIB.p[i].y -= i * RIB.seg; RIB.o[i].copy(RIB.p[i]); } RIB.init = true; }
   const h = Math.min(dt, 1 / 30); const sub = 3; const hs = h / sub;
   for (let s = 0; s < sub; s++) {
@@ -2712,16 +2743,136 @@ function updateRibbon(dt) {
       }
     }
   }
-  const P = RIB.S.P; const w = 0.0065;
+  const P = RIB.S.P; const w = RIB.rd ? 0.0045 : 0.0065;
   for (let i = 0; i < RIB.n; i++) {
     const c = RIB.p[i];
     for (let k = 0; k < 3; k++) {
-      const f = k - 1; const yoff = (i === RIB.n - 1 && k === 1) ? 0.009 : 0;
+      const f = k - 1; const yoff = (i === RIB.n - 1 && k === 1) ? (RIB.rd ? 0.005 : 0.009) : 0;
       const q = (i * 3 + k) * 3;
       P[q] = c.x + _rx.x * w * f; P[q + 1] = c.y + _rx.y * w * f + yoff; P[q + 2] = c.z + _rx.z * w * f;
     }
   }
   RIB.S.update();
+}
+
+// ------------------------------------------------------------------
+//  開いた本（読書用）。本の座標：x=読む人の右、y=ページの上、z=読む人の側。背の内側の真ん中が原点
+//  表紙は背の両わきを軸に開く（th: 90°=閉じる → 17°=開く）。紙の束は th に合わせて形を作り直す
+// ------------------------------------------------------------------
+const RB = { g: new THREE.Group(), th: -1, T: BOOK.D / 2 - 0.0045, ct: 0.0045, L: BOOK.W - 0.006, hy: BOOK.H / 2 - 0.003, nl: 28, cov: [], blk: [], tex: [], spread: 0 };
+chest.add(RB.g); RB.g.visible = false; RB.g.userData.rb = true;
+{
+  const { W, H, D } = BOOK, ct = RB.ct, [i0, i1, i2] = BOOK.part, ch = book.children.slice(), put = (g, list, dx) => { const s = new THREE.Group(); s.position.x = dx; for (const c of list) s.add(c.clone()); g.add(s); };
+  for (const s of [1, -1]) {   // 1: 読む人の右（裏表紙）、-1: 左（表表紙）
+    const g = new THREE.Group(); g.matrixAutoUpdate = false; RB.g.add(g); RB.cov.push({ s, g });
+    part(g, G.box(W + 0.004, H + 0.004, ct), MAT.cover, { p: [-s * 0.002, 0, D / 2 - ct / 2], ol: 0.7, olc: 0x120a08, smooth: true });
+    put(g, ch.slice(i0, s > 0 ? i1 : i2), s > 0 ? -0.004 : 0);
+    if (s > 0) { // 裏表紙の小さな金の印
+      part(g, G.cyl(0.0125, 0.0125, 0.0012, 28), MAT.goldB, { p: [-0.002, 0, D / 2 + 0.0004], r: [Math.PI / 2, 0, 0], ol: 0, shadow: false });
+      part(g, G.torus(0.0098, 0.0007, 5, 28), MAT.cover, { p: [-0.002, 0, D / 2 + 0.0011], ol: 0, shadow: false });
+      for (let k = 0; k < 8; k++) part(g, G.sphere(0.0032, 8, 6), MAT.cover, { p: [-0.002 + Math.cos(k * TAU / 8) * 0.0045, Math.sin(k * TAU / 8) * 0.0045, D / 2 + 0.0009], s: [1.05, 0.5, 0.2], r: [0, 0, k * TAU / 8], ol: 0, shadow: false });
+    }
+  }
+  RB.spine = new THREE.Group(); RB.spine.matrixAutoUpdate = false; RB.g.add(RB.spine); put(RB.spine, [ch[2]], W / 2 - 0.002); put(RB.spine, ch.slice(i2), W / 2 - 0.002);
+}
+// ページの絵：薄い文字の行
+const PAGE_WORDS = 'the reading room keeps its own quiet hours and every book returns to the shelf from which it was taken . a careful hand turns one leaf at a time and lets the paper settle before the next line begins . lamps are lowered at nine while the clock above the stairs goes on counting for those who stay . nothing borrowed is ever lost if the reader remembers where the ribbon was laid . notes are written in pencil only and voices are left outside with the rain . whoever finds a pressed flower between these pages should leave it there for the one who comes after'.split(' ');
+function drawPage(k) {
+  const w = 512, h = 704, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
+  const left = k % 2 === 0, x0 = left ? 58 : 66, x1 = left ? w - 66 : w - 58; let y = 74, n = k * 31, x; const word = () => PAGE_WORDS[n++ % PAGE_WORDS.length];
+  c.fillStyle = '#8f7460'; c.textBaseline = 'alphabetic'; c.font = 'italic 15px Georgia, serif'; c.textAlign = 'center'; c.fillText(left ? 'The Quiet Hours' : 'On Keeping Books', w / 2, 44); c.textAlign = 'left';
+  c.strokeStyle = '#c3aa92'; c.lineWidth = 1; c.beginPath(); c.moveTo(x0, 52); c.lineTo(x1, 52); c.stroke();
+  let cap = true, row = 0, big = k % 3 === 0 ? 2 : 0;
+  if (big) { c.fillStyle = '#b06a3c'; c.font = '54px Georgia, serif'; c.fillText('AWTLN'[(k / 3) | 0], x0, y + 34); }
+  while (y < h - 62) {
+    c.fillStyle = '#7d6450'; c.font = '16.5px Georgia, serif'; x = x0 + (row < big ? 50 : cap && row ? 22 : 0); const line = []; let sum = 0; const end = (row * 7 + k * 5) % 9 === 8;
+    while (true) { let s = word(); if (s === '.') { if (line.length) line[line.length - 1] += '.'; cap = true; continue; } if (cap) { s = s[0].toUpperCase() + s.slice(1); cap = false; } const q = c.measureText(s).width; if (x + sum + q + line.length * 5 > (end ? x0 + (x1 - x0) * 0.55 : x1)) { n--; if (/^[A-Z]/.test(s)) cap = true; break; } line.push(s); sum += q; }
+    const gap = end ? 6 : (x1 - x - sum) / Math.max(1, line.length - 1); for (const s of line) { c.fillText(s, x, y); x += c.measureText(s).width + gap; }
+    if (end) cap = true; y += 22; row++;
+  }
+  c.fillStyle = '#8f7460'; c.font = '14px Georgia, serif'; c.textAlign = 'center'; c.fillText(String(212 + k), w / 2, h - 28);
+  const t = new THREE.CanvasTexture(cv); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; return t;
+}
+for (let k = 0; k < 6; k++) RB.tex.push(drawPage(k));
+// 紙：なだらかな陰影、のどの影、束の側面の細い線
+const PAGE_FS = `
+#include <packing>
+uniform sampler2D uMap, uMapB, uShadow; uniform vec3 uLight; varying vec3 vN, vV, vC, vK; varying vec2 vUv;
+float occ(){ float o = 0.0; for(int i = 0; i < 8; i++){ float a = float(i)*2.39996, r = sqrt((float(i) + 0.5)/8.0)*0.0030; o += smoothstep(0.0006, 0.0030, vC.z - unpackRGBAToDepth(texture2D(uShadow, vC.xy + vec2(cos(a), sin(a))*r))); } return o/8.0; }
+void main(){
+  vec3 n = normalize(vN), v = normalize(vV); if(dot(n, v) < 0.0) n = -n;
+  float l = dot(n, uLight), s = 0.70 + 0.30*smoothstep(-0.7, 0.8, l) - 0.30*occ();
+  vec3 ink = vec3(1.0);
+  if(vK.x < 0.5){
+    s -= 0.42*exp(-vK.y*vK.y/0.0042) + 0.10*smoothstep(0.86, 1.0, vK.y);                      // のど（綴じ目）の影と、外の縁
+    ink = gl_FrontFacing || vK.z < 0.5 ? texture2D(uMap, vUv).rgb : texture2D(uMapB, vUv*vec2(-1.0, 1.0) + vec2(1.0, 0.0)).rgb;
+    float w = max(fwidth(vK.y), 0.0015), e = min(1.0 - vK.y, min(vUv.y, 1.0 - vUv.y)*1.35); ink *= mix(vec3(0.72, 0.56, 0.42), vec3(1.0), smoothstep(0.0, 1.6*w, e));
+  } else {                                                                                   // 束の側面：紙の重なり
+    float q = vK.y*26.0, fw = fwidth(q); s -= 0.16 + 0.20*(1.0 - smoothstep(0.35, 1.1, fw))*smoothstep(0.35, 0.95, abs(fract(q)*2.0 - 1.0))*(0.5 + fract(sin(floor(q + 0.5)*12.9)*437.5));
+    s -= 0.10*step(0.62, fract(sin(floor(vK.y*7.0)*78.2)*43.7)) + 0.16*smoothstep(0.12, 0.0, vK.y);
+  }
+  vec3 c = mix(vec3(0.47, 0.31, 0.21), vec3(0.78, 0.63, 0.48), smoothstep(0.0, 0.4, s)); c = mix(c, vec3(0.93, 0.84, 0.70), smoothstep(0.3, 0.66, s)); c = mix(c, vec3(0.995, 0.955, 0.875), smoothstep(0.6, 0.95, s));
+  gl_FragColor = vec4(c*ink, 1.0);
+}`;
+const pageMat = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide, fragmentShader: PAGE_FS, uniforms: { uMap: { value: RB.tex[0] }, uMapB: { value: RB.tex[0] }, uLight: SH.light, uShadow: SHADOW.map, uSM: SHADOW.mat },
+  vertexShader: `attribute vec3 aK; uniform mat4 uSM; varying vec3 vN, vV, vC, vK; varying vec2 vUv; void main(){ vUv = uv; vK = aK; vec4 wp = modelMatrix*vec4(position, 1.0), mv = viewMatrix*wp; vec3 wn = normalize(mat3(modelMatrix)*normal); vC = (uSM*vec4(wp.xyz + wn*0.003, 1.0)).xyz; vN = normalize(normalMatrix*normal); vV = -mv.xyz; gl_Position = projectionMatrix*mv; }` });
+function dynGeo(nv, idx) { const g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['uv', 2], ['aK', 3]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(nv * s), s)); g.setIndex(idx); return g; }
+// 1枚の紙の形（f: 0=表紙に接する紙 → 1=いちばん上）。[x, z] の並び。右半分の形で、左は x を反転する
+const leafL = (i) => RB.L * Math.pow(i / RB.nl, 1.35);
+function leafCurve(f, th, out) {
+  const { T, L, nl } = RB, sn = Math.sin(th), cs = Math.cos(th), o = 1 - sn, hh = (l) => { const r = Math.min(1, l / 0.034), u = l / L; return T * f * sn + T * f * o * (1 - Math.pow(1 - r, 2.4)) + 0.0052 * f * o * Math.sin(Math.PI * Math.pow(u, 0.75)); };
+  let a = -T * f * cs, h = hh(0), l = 0;
+  for (let i = 0; i <= nl; i++) { const l1 = leafL(i), h1 = hh(l1), d = l1 - l; a += Math.sqrt(Math.max(d * d - (h1 - h) * (h1 - h), d * d * 0.04)); h = h1; l = l1; out[i * 2] = T + a * cs - h * sn; out[i * 2 + 1] = a * sn + h * cs; }
+  return out;
+}
+RB.top = new Float32Array((RB.nl + 1) * 2); RB.bot = RB.top.slice(); RB.mid = RB.top.slice();
+{
+  const nl = RB.nl, NE = 6, idx = [], strip = (o, n) => { for (let i = 0; i < n; i++) { const a = o + i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } }; strip(0, nl); strip((nl + 1) * 2, NE); strip((nl + 1) * 2 + (NE + 1) * 2, nl); strip((nl + 1) * 4 + (NE + 1) * 2, nl);
+  RB.NE = NE;
+  for (const s of [1, -1]) { const m = part(RB.g, dynGeo((nl + 1) * 6 + (NE + 1) * 2, idx.slice()), pageMat(), { ol: 0, cull: false }); RB.blk.push({ s, m }); }
+  const ny = 6, li = []; for (let j = 0; j < ny; j++) for (let i = 0; i < nl; i++) { const a = j * (nl + 1) + i; li.push(a, a + 1, a + nl + 1, a + nl + 1, a + 1, a + nl + 2); }
+  RB.leaf = part(RB.g, dynGeo((nl + 1) * (ny + 1), li), pageMat(), { ol: 0, cull: false }); RB.ny = ny; RB.leaf.visible = false;
+}
+const _ba = V3(), _bn = V3(), _bo = V3(), _by = V3(0, 1, 0), _bq = V3();
+// 表紙の座標（s: 右=1 左=-1）：a=背から外へ、n=紙の側へ
+function covAxes(s, th) { _ba.set(s * Math.cos(th), 0, Math.sin(th)); _bn.set(-s * Math.sin(th), 0, Math.cos(th)); _bo.set(s * RB.T, 0, 0); }
+function shapeBook(th) {
+  if (Math.abs(th - RB.th) < 1e-5) return; RB.th = th; const { nl, NE, hy, T, top, bot, mid } = RB;
+  for (const { s, g } of RB.cov) { covAxes(s, th); g.matrix.makeBasis(_bq.copy(_ba).multiplyScalar(-s), _by, V3().copy(_bn).negate()).setPosition(_bo.addScaledVector(_ba, BOOK.W / 2).addScaledVector(_bn, T)); }
+  const b = lerp(0.42, 1, sstep(0.3, 1.5, th)); RB.spine.matrix.makeBasis(V3(0, 0, b), _by, V3(-1, 0, 0));
+  leafCurve(1, th, top); leafCurve(0, th, bot);
+  for (const { s, m } of RB.blk) {
+    const g = m.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, U = g.attributes.uv.array, K = g.attributes.aK.array; let v = 0;
+    const add = (x, y, z, nx, ny, nz, u, w, k, q) => { P[v * 3] = s * x; P[v * 3 + 1] = y; P[v * 3 + 2] = z; N[v * 3] = s * nx; N[v * 3 + 1] = ny; N[v * 3 + 2] = nz; U[v * 2] = u; U[v * 2 + 1] = w; K[v * 3] = k; K[v * 3 + 1] = q; K[v * 3 + 2] = 0; v++; };
+    for (let i = 0; i <= nl; i++) { const i0 = Math.max(0, i - 1), i1 = Math.min(nl, i + 1); let tx = top[i1 * 2] - top[i0 * 2], tz = top[i1 * 2 + 1] - top[i0 * 2 + 1]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l; const u = leafL(i) / RB.L; for (const y of [-1, 1]) add(top[i * 2], y * hy, top[i * 2 + 1], -tz, 0, tx, s > 0 ? u : 1 - u, (y + 1) / 2, 0, u); }
+    const ends = []; for (let e = 0; e <= NE; e++) { leafCurve(1 - e / NE, th, mid); ends.push([mid[nl * 2], mid[nl * 2 + 1]]); }
+    for (let e = 0; e <= NE; e++) for (const y of [-1, 1]) add(ends[e][0], y * hy, ends[e][1], Math.cos(th), 0, Math.sin(th), 0, 0, 1, 1 - e / NE);
+    for (const y of [1, -1]) for (let i = 0; i <= nl; i++) { add(top[i * 2], y * hy, top[i * 2 + 1], 0, y, 0, 0, 0, 1, 1); add(bot[i * 2], y * hy, bot[i * 2 + 1], 0, y, 0, 0, 0, 1, 0); }
+    for (const k of ['position', 'normal', 'uv', 'aK']) g.attributes[k].needsUpdate = true;
+  }
+}
+// めくれる1枚。p: 0=右のページの上 → 1=左のページの上。先に端が持ち上がり、後半は端が遅れてふわっと落ちる
+function leafPoint(p, i, yv, out) {   // i 番目の節までを足し合わせる（yv: 0=下の角 → 1=上の角）
+  const { top, L } = RB; let x = 0, z = 0; const bend = 0.34 * Math.sin(TAU * p) * (p < 0.5 ? 1 : 1.15), tw = 1 - 0.45 * yv;
+  for (let j = 1; j <= i; j++) { const dx = top[j * 2] - top[j * 2 - 2], dz = top[j * 2 + 1] - top[j * 2 - 1], d = Math.hypot(dx, dz), a = Math.atan2(dz, dx), u = leafL(j) / L, e = clamp(p + bend * u * u * tw - (p < 0.5 ? 0.05 * yv * Math.sin(Math.PI * p) : 0), 0, 1), q = lerp(a, Math.PI - a, e); x += Math.cos(q) * d; z += Math.sin(q) * d; }
+  out[0] = x; out[1] = z + 0.0005; return out;
+}
+const _lp = [0, 0];
+function shapeLeaf(p) {
+  const g = RB.leaf.geometry, P = g.attributes.position.array, U = g.attributes.uv.array, K = g.attributes.aK.array, { nl, ny, hy } = RB;
+  for (let j = 0, v = 0; j <= ny; j++) for (let i = 0; i <= nl; i++, v++) { leafPoint(p, i, j / ny, _lp); P[v * 3] = _lp[0]; P[v * 3 + 1] = lerp(-hy, hy, j / ny); P[v * 3 + 2] = _lp[1]; const u = leafL(i) / RB.L; U[v * 2] = u; U[v * 2 + 1] = j / ny; K[v * 3] = 0; K[v * 3 + 1] = u; K[v * 3 + 2] = 1; }
+  g.computeVertexNormals(); for (const k of ['position', 'uv', 'aK']) g.attributes[k].needsUpdate = true;
+}
+const setPages = () => { const n = RB.spread * 2, t = (k) => RB.tex[(n + k) % 6]; RB.blk[1].m.material.uniforms.uMap.value = t(0); RB.blk[0].m.material.uniforms.uMap.value = RB.leaf.visible ? t(3) : t(1); RB.leaf.material.uniforms.uMap.value = t(1); RB.leaf.material.uniforms.uMapB.value = t(2); };
+// しおりの紐：左のページの上を斜めに通り、下の端から垂れる（垂れる部分は RIB が動かす）。ページをめくると紙の下になる
+const RBN = { S: new SolidGrid(3, 15, 0.0008), under: 0 };
+RBN.m = part(RB.g, RBN.S.geo, MAT.ribbon, { ol: 0.35, olc: 0x6a2a10, cull: false });
+const ribL = (v) => 0.004 + 0.034 * sstep(0.05, 1, v) + 0.004 * Math.sin(v * 5);
+function pagePoint(l, out) { const { top, nl } = RB; let i = 1; while (i < nl && leafL(i) < l) i++; const a = leafL(i - 1), t = clamp((l - a) / (leafL(i) - a), 0, 1.5), j = i * 2; out[0] = lerp(top[j - 2], top[j], t); out[1] = lerp(top[j - 1], top[j + 1], t); return out; }
+function shapeRibbon() {
+  const P = RBN.S.P, n = 15, up = lerp(0.0011, -0.0012, RBN.under);
+  for (let j = 0; j < n; j++) { const v = j / (n - 1), l = ribL(v); for (let k = 0; k < 3; k++) { pagePoint(Math.max(0.0008, l + (k - 1) * 0.0045), _lp); const q = (j * 3 + k) * 3; P[q] = -_lp[0]; P[q + 1] = lerp(RB.hy + 0.0005, -RB.hy - 0.0008, v); P[q + 2] = _lp[1] + up; } }
+  RBN.S.update(); pagePoint(ribL(1), _lp); RB.rib = V3(-_lp[0], -RB.hy - 0.0008, _lp[1] + up);
 }
 
 // ------------------------------------------------------------------
@@ -2852,6 +3003,111 @@ const POSEFN = {
     armSet(a, K.aL, [0.243 + 0.006 * s, -0.314, 0.03 + 0.01 * Math.sin(t * 0.7)], [0.1, 0, -1], [0.32, -1, 0.06], [1, 0.05, -0.15], HP.relax);
   },
 };
+// ------------------------------------------------------------------
+//  読書：本を上げる → 両手で開く → 読む（u: 進み具合の秒。閉じる時は逆にたどる）
+// ------------------------------------------------------------------
+// 持ち方。fr: 'C'=表紙の座標（a, y, n）、'B'=本の座標。w: 手首、F: 指の向き、B: 手の甲の向き、h: 指の曲げ
+const GRIP = {
+  edgeL: { fr: 'C', s: -1, w: [0.152, -0.063, -0.0195], F: [-0.75, 0.62, 0], B: [0, 0, -1], h: [0.08, 0.14, 0.08, 0.06, 0.14, 0.08, 0.08, 0.12, 0.1, 0.14, 0.14, 0.08, 0.26, 0, 0, 0.5] },
+  edgeR: { fr: 'C', s: 1, w: [0.152, -0.063, -0.0195], F: [-0.75, 0.62, 0], B: [0, 0, -1], h: [0.08, 0.14, 0.08, 0.06, 0.14, 0.08, 0.08, 0.12, 0.1, 0.14, 0.14, 0.08, 0.26, 0, 0, 0.5] },
+  spine: { fr: 'B', w: [-0.022, -0.1195, -0.0135], F: [0.42, 0.85, -0.30], B: [-0.13, -0.27, -0.954], h: [0.54, 0.32, 0.1, 0.6, 0.3, 0.12, 0.72, 0.3, 0.1, 0.98, 0.3, 0.1, 0.16, 0.02, 0, 0.8] },
+  rest: { fr: 'B', w: [0.190, -0.066, 0.104], F: [-0.69, 0.59, -0.42], B: [-0.32, 0.27, 0.91], h: [-0.06, 0.32, 0.1, -0.14, 0.32, 0.1, -0.16, 0.32, 0.12, 0.18, 0.34, 0.08, 0.04, 0, 0, 0.5] },
+  pinch: { fr: 'B', w: [0.2, -0.1, 0.12], F: [-0.74, 0.46, -0.49], B: [-0.42, 0.26, 0.87], h: [0.9, 0.7, 0.35, 1.04, 0.8, 0.39, 1.18, 0.88, 0.42, 1.26, 0.94, 0.42, 0.6, 0.3, 0.21, 0.2], at: [0.1557, -0.0935, 0.0396] },
+};
+const U_READ = 3.7, U_LOW = 0.45, READ_HEAD = 0.21;
+// q: めくる動きの進み（1=めくっていない）、c/T: 今の見開きを読み始めてからの秒と、次にめくるまでの秒、poke: 声をかけられた時、peek: 自分から顔を上げる時
+const READ = { u: 0, q: 1, next: null, hp: READ_HEAD, hy: 0, hr: 0, gx: 0, gy: -0.0022, lid: 0.3, c: 2, T: 10, think: -1, poke: null, last: -99, n: 0, peek: -1, nextPeek: 26, tw: [V3(), V3()] };
+const _gm = new THREE.Matrix4(), _gq = new THREE.Quaternion(), _g3 = V3();
+// 持ち方を本の座標の [手首, 指, 甲] にする
+function gripIn(G, th, out) {
+  for (const [k, i] of [['w', 0], ['F', 1], ['B', 2]]) { const v = G[k], o = out[i]; if (G.fr === 'B') o.set(...v); else { covAxes(G.s, th); o.set(0, v[1], 0).addScaledVector(_ba, v[0]).addScaledVector(_bn, v[2]); if (!i) o.add(_bo); } } return out;
+}
+const _ga = [V3(), V3(), V3()], _gb = [V3(), V3(), V3()];
+const mixHand = (a, b, k, out) => { for (let i = 0; i < 16; i++) out[i] = lerp(a[i], b[i], k); return out; };
+function putArm(a, i, G, h, pole) {   // 本の座標 → 胸の座標
+  G[0].applyMatrix4(_gm); G[1].applyQuaternion(_gq); G[2].applyQuaternion(_gq);
+  READ.tw[i === K.aL ? 0 : 1].copy(G[0]); armSet(a, i, G[0].toArray(), pole, G[1].toArray(), G[2].toArray(), h);
+}
+const _hh = new Float32Array(16), _e0 = [0, 0], _e1 = [0, 0];
+// めくる動き（q: 0→1、約2.6秒）：手を寄せる → 端をつまむ → 持ち上げて送る → 離す → 紙が落ちる → 手を戻す
+const TURN = 2.6, Q_PICK = 0.17, Q_LET = 0.42, TURN_Y = 0.30;
+const leafP = (q) => { const s = clamp((q - Q_PICK) / 0.70, 0, 1), k = 1 - Math.pow(1 - s, 1.35); return k * k * (3 - 2 * k); };
+const edgeAt = (q, out) => leafPoint(leafP(q), RB.nl, TURN_Y, out);
+function turnHand(q, G, h) {   // G: 添えている手（本の座標）を、めくる手に置きかえる
+  const P = GRIP.pinch, k = sstep(0, Q_PICK, q) * (1 - sstep(Q_LET, 0.86, q)), qe = clamp(q, Q_PICK, Q_LET); edgeAt(Q_PICK, _e0); edgeAt(qe, _e1);
+  const a = 1.7 * leafP(qe), cs = Math.cos(a), sn = Math.sin(a), rot = (v) => { const x = v.x * cs + v.z * sn; v.z = -v.x * sn + v.z * cs; v.x = x; return v; };
+  gripIn(P, RB.th, _gb); _gb[0].x -= P.at[0]; _gb[0].y -= P.at[1]; _gb[0].z -= P.at[2]; for (const v of _gb) rot(v);
+  _gb[0].x += _e1[0]; _gb[0].y += lerp(-RB.hy, RB.hy, TURN_Y); _gb[0].z += _e1[1] + 0.0035;
+  for (let i = 0; i < 3; i++) G[i].lerp(_gb[i], k);
+  G[0].z += 0.022 * (Math.sin(Math.PI * clamp(q / Q_PICK, 0, 1)) * 1.5 + Math.sin(Math.PI * clamp((q - Q_LET) / 0.4, 0, 1))); G[0].x += 0.03 * Math.sin(Math.PI * clamp((q - Q_LET) / 0.4, 0, 1));
+  const open = sstep(Q_LET - 0.02, Q_LET + 0.05, q) * (1 - sstep(0.6, 0.8, q)); mixHand(h, P.h, k, h); h[0] -= 0.22 * open; h[1] -= 0.25 * open; h[12] -= 0.3 * open;
+}
+function readPose(a, t) {
+  baseIdle(a, t); const u = READ.u, br = Math.sin(t * TAU / 4.2);
+  const lift = sstep(U_LOW, 1.4, u), turn = sstep(0.95, 1.85, u), op = sstep(1.25, 2.35, u), gt = sstep(1.8, 2.1, u) * (1 - sstep(2.45, 2.75, u)), gl = sstep(2.05, 2.75, u), gr = sstep(2.65, 3.65, u);
+  sv(a, K.root, 0.004 * Math.sin(t * 0.5), 0, 0); sv(a, K.hips, 0, 0, 0.010 * Math.sin(t * 0.5)); sv(a, K.spine, 0, 0, -0.006 * Math.sin(t * 0.5)); sv(a, K.chest, 0.02 + 0.010 * br, 0, -0.004 * Math.sin(t * 0.5));
+  sv(a, K.neck, 0.10 * lift + 0.02, 0, 0); sv(a, K.head, READ.hp, READ.hy, READ.hr);
+  const th = lerp(Math.PI / 2, 0.30, op); shapeBook(th);
+  RB.g.quaternion.setFromAxisAngle(_g3.set(0, 1, 0), -0.62 * (1 - turn)).multiply(_gq.setFromAxisAngle(_g3.set(1, 0, 0), lerp(0.22, 0.74, op))).multiply(_gq.setFromAxisAngle(_g3.set(0, 1, 0), Math.PI));
+  // 上げる間は少し前へ離して、髪と腕のすき間を残す
+  RB.g.position.set(0.004, lerp(-0.14, 0.005, lift) + 0.003 * br, 0.29 + 0.035 * sstep(0.2, 0.8, u) * (1 - sstep(1.7, 2.5, u))); RB.g.scale.setScalar(1); RB.g.updateMatrix();
+  _gm.copy(RB.g.matrix); _gq.copy(RB.g.quaternion);
+  // 左手：表紙の外側 → 背の下へすべらせて支える
+  gripIn(GRIP.edgeL, th, _ga); gripIn(GRIP.spine, th, _gb); for (let i = 0; i < 3; i++) _ga[i].lerp(_gb[i], gl); _ga[0].z -= 0.034 * Math.sin(Math.PI * gl); _ga[0].x -= 0.034 * Math.sin(Math.PI * Math.pow(gl, 0.6)); mixHand(GRIP.edgeL.h, GRIP.spine.h, gl, _hh); _hh[12] -= 1.0 * gt;
+  putArm(a, K.aL, _ga, _hh, [0.55, -1, -0.35]);
+  // 右手：表紙の外側 → 縁を回ってページの端へ
+  gripIn(GRIP.edgeR, th, _ga); gripIn(GRIP.rest, th, _gb); const gk = sstep(0.22, 1, gr); for (let i = 0; i < 3; i++) _ga[i].lerp(_gb[i], gk); _ga[0].x += 0.105 * Math.pow(Math.sin(Math.PI * gr), 0.65); _ga[0].z += 0.034 * Math.sin(Math.PI * gk) + 0.016 * Math.sin(Math.PI * gk * gk * gk) - 0.012 * Math.sin(Math.PI * clamp(gr / 0.3, 0, 1)) + 0.0065 * Math.sin(Math.PI * clamp((u - 3.4) / 0.3, 0, 1));
+  mixHand(GRIP.edgeR.h, GRIP.rest.h, gr, _hh); if (READ.q < 1) turnHand(READ.q, _ga, _hh);
+  putArm(a, K.aR, _ga, _hh, [-0.52, -1, -0.30]);
+}
+
+const newSpread = () => { READ.c = 0; READ.T = 8.3 + 3.4 * rnd(); READ.think = rnd() < 0.55 ? 1 + Math.floor(rnd() * 3) : -1; };
+function startRead() { Object.assign(READ, { u: 0, q: 1, next: null, hp: 0.06, hy: 0, hr: 0, gx: 0, gy: -0.0008, lid: 0.1, poke: null, n: 0, last: -99, peek: -1, nextPeek: 22 + 14 * rnd() }); newSpread(); READ.c = 1.7; RIB.init = false; }
+// 声をかけられた（クリック・タップ）。5秒以内に3回目になると叱る
+function pokeRead(t) {
+  const R = READ; if (ST.pose !== 'read' || R.next || R.u < 1.4) return; R.n = t - R.last < 5 ? R.n + 1 : 1; R.last = t; R.peek = -1;
+  if (!R.poke) R.poke = { t: 0, end: 2.5, hot: false }; R.poke.end = Math.max(R.poke.end, R.poke.t + 2.1); if (R.n >= 3 && !R.poke.hot) { R.poke.hot = true; R.poke.end = R.poke.t + 2.7; }
+}
+function stepRead(dt, t) {
+  const R = READ; if (ST.pose !== 'read') return;
+  if (R.q < 1) R.q = Math.min(1, R.q + dt / TURN * (R.next ? 2.4 : 1)); if (R.q >= 1 && RB.leaf.visible) { RB.leaf.visible = false; RB.spread = (RB.spread + 1) % 3; RBN.under = 1; }
+  if (R.next) { R.poke = null; R.peek = -1; if (R.q >= 1) R.u -= dt * 1.75; if (R.u <= U_LOW) { const n = R.next; R.next = null; switchPose(n); return; } } else R.u = Math.min(U_READ, R.u + dt);
+  // 顔と目：行を追って左から右へ、次の行で左へ戻る
+  let hp = READ_HEAD, hy = 0, hr = 0.02, gx = 0, gy = -0.0022, lid = 0.34, kh = 3.5, kg = 26; const reading = R.u >= U_READ - 0.5 && !R.next && !R.poke && R.peek < 0;
+  if (reading) {
+    R.c += dt; if (R.c >= R.T && R.q >= 1) { newSpread(); R.q = 0; }
+    const e = clamp((R.c - 1.5) / (R.T - 1.5), 0, 0.999) * 4, line = Math.floor(e); let f = e - line; const page = line < 2 ? -1 : 1;
+    if (line === R.think) f = f < 0.32 ? f * 1.7 : f < 0.86 ? 0.55 : lerp(0.55, 1, (f - 0.86) / 0.14); else f = clamp((f - 0.04) / 0.9, 0, 1);
+    const x = page * 0.52 + (Math.min(5, Math.floor(f * 6)) / 5 - 0.5) * 0.92; hy = -0.055 * page; gx = -0.0026 * x - 0.35 * hy * 0.008; gy = -0.0021 - 0.00028 * (line % 2); hp += 0.014 * (line % 2);
+    if (line === R.think && f > 0.5 && f < 0.6) { hr = 0.05; hp += 0.012; }
+    if (R.q < 1) { hy = lerp(-0.055, 0.055, sstep(0.25, 0.7, R.q)); gx = lerp(-0.0022, 0.0024, sstep(0.3, 0.62, R.q)); gy = -0.0018; kg = 9; }
+    if (R.u >= U_READ) { R.nextPeek -= dt; if (R.nextPeek <= 0 && R.q >= 1 && R.c > 2.5 && R.T - R.c > 1) R.peek = 0; }
+  } else if (R.u < U_READ - 0.5 || R.next) { const k = sstep(0.6, 2.6, R.u); hp = lerp(0.08, READ_HEAD, k); gy = lerp(-0.0012, -0.0022, k); lid = lerp(0.12, 0.34, k); kg = 8; }
+  const Y = clamp(LOOK.Y, -0.6, 0.6) * LOOK.front, P = LOOK.P * LOOK.front, eye = (lim) => { gx = clamp((Y - R.hy) * 0.008, -0.0026, 0.0026); gy = clamp((R.hp - P) * 0.006, -0.0010, lim); };
+  if (R.poke) {   // 読むのを止める → 少しの間 → 目だけ先に上げる → 顔がわずかに追う → 見つめる → 何事もなかったように戻る
+    const p = R.poke; p.t += dt; kh = 2.6;
+    if (p.t < 0.38) { gx = R.gx; gy = R.gy; hp = R.hp; hy = R.hy; hr = R.hr; lid = 0.34; }
+    else if (p.t < p.end) { eye(p.hot ? 0.0008 : 0.0002); lid = 0; hp = p.t > 0.75 ? READ_HEAD - (p.hot ? 0.12 : 0.055) : R.hp; hy = p.t > 0.75 ? Y * (p.hot ? 0.45 : 0.22) : R.hy; }
+    else if (p.t > p.end + 0.55) R.poke = null; else { eye(0.0006); lid = 0; hp = R.hp; hy = R.hy; }
+  } else if (R.peek >= 0) {   // 自分から顔を上げて、かすかに微笑む
+    R.peek += dt; kh = 3; if (R.peek < 3) { eye(0.0005); lid = 0; hp = 0.02 + P * 0.4; hy = Y * 0.6; hr = 0.045; } if (R.peek > 3.3) { R.peek = -1; R.nextPeek = 26 + 18 * rnd(); }
+  }
+  const k = 1 - Math.exp(-dt * kh), g = 1 - Math.exp(-dt * kg); R.hp += (hp - R.hp) * k; R.hy += (hy - R.hy) * k; R.hr += (hr - R.hr) * k; R.gx += (gx - R.gx) * g; R.gy += (gy - R.gy) * g; R.lid = lid;
+}
+// 読書中の表情（自動のとき）
+const _fr = {}, TIRED_LOOK = { ...EXPR.tired, lid: 0.60 };   // 目を上げてこちらを見る分だけ、瞳が隠れないようにする
+function readFace(std) {
+  const R = READ; if (R.poke && R.poke.t > 0.38 && R.poke.t < R.poke.end) return R.poke.hot ? EXPR.scold : TIRED_LOOK;
+  if (R.peek > 0.5 && R.peek < 2.9) return EXPR.smile; Object.assign(_fr, std()); _fr.lid = R.lid; return _fr;
+}
+// 本と紙を今の進み具合の形にする。k: 読書の重み（手が寄ってきたら本が現れ、離れる時に消える）
+function placeBook(k) {
+  RB.g.visible = k > 0.2; if (!RB.g.visible) return;
+  for (let c = 0; c < 3; c++) RB.g.position.setComponent(c, RB.g.position.getComponent(c) + ((PP[K.aL + c] - READ.tw[0].getComponent(c)) + (PP[K.aR + c] - READ.tw[1].getComponent(c))) * 0.5);
+  RB.g.scale.setScalar(Math.max(k, 0.001)); const p = READ.q < 1 ? leafP(READ.q) : 0; RB.leaf.visible = READ.q < 1 && READ.q >= 0.02;
+  if (RB.leaf.visible) { shapeLeaf(p); RBN.under = Math.max(RBN.under, sstep(0.55, 0.9, p)); } shapeRibbon(); setPages();
+}
+POSEFN.read = readPose;
 const _bf = V3(), _bp = V3();
 const bookInChest = { c: V3(-0.056, 0.028, 0.222), x: V3(0.955, 0, -0.296), y: V3(0, 1, 0), z: V3(0.296, 0, 0.955) };
 const POSES = Object.keys(POSEFN);
@@ -2884,9 +3140,11 @@ function applyBody(p) {
   root.rotation.y = p[K.root + 3];
   armL.sh.position.y = SHY + p[K.shL]; armR.sh.position.y = SHY + p[K.shR];
 }
+function switchPose(name) { ST.pose = name; ST.since[name] = simTime; if (name === 'read') startRead(); }
 function setPose(name) {
-  if (!POSEFN[name] || ST.pose === name) return;
-  ST.pose = name; ST.since[name] = simTime;
+  if (!POSEFN[name]) return;
+  if (ST.pose === 'read' && READ.u > U_LOW) READ.next = name === 'read' ? null : name;   // 本を閉じてから移る
+  else if (ST.pose === name) return; else switchPose(name);
   document.querySelectorAll('[data-pose]').forEach(b => b.classList.toggle('on', b.dataset.pose === name));
 }
 // name: 'auto' か EXPR の名前。数字を渡すと厳格さ（1〜5）で固定する
@@ -2905,6 +3163,7 @@ function faceTarget(t) {
     case 'wave': return strictFace(1.5, _ft);
     case 'check': return strictFace(3, _ft);
     case 'bow': return EXPR.awkward;
+    case 'read': return readFace(std);
     case 'surprise': return q < 1.7 ? EXPR.surprise : q < 4.6 ? EXPR.shy : std();
     default: return std();
   }
@@ -2912,27 +3171,27 @@ function faceTarget(t) {
 document.querySelectorAll('[data-pose]').forEach(b => b.addEventListener('click', () => setPose(b.dataset.pose)));
 document.querySelectorAll('[data-expr]').forEach(b => b.addEventListener('click', () => setExpr(b.dataset.expr)));
 window.addEventListener('keydown', (e) => {
-  const m = { '1': 'idle', '2': 'wave', '3': 'walk', '4': 'surprise', '5': 'bow', '6': 'check' }; if (m[e.key]) setPose(m[e.key]);
+  const m = { '1': 'idle', '2': 'wave', '3': 'walk', '4': 'surprise', '5': 'bow', '6': 'check', '7': 'read' }; if (m[e.key]) setPose(m[e.key]);
   const x = { q: 'auto', w: 'strict', e: 'scold', r: 'surprise', t: 'shy', y: 'awkward', u: 'tired', i: 'smile' }; if (!e.ctrlKey && !e.metaKey && x[e.key]) setExpr(x[e.key]);
 });
 
 // 待機中：顔と目をカメラへ向ける。ときどき少しだけ目をそらして戻る。カメラが後ろへ回ったら正面へ戻す
-const LOOK = { y: 0, p: 0, gx: 0, gy: 0, n: false }, _lk = V3();
+const LOOK = { Y: 0, P: 0, front: 1, y: 0, p: 0, gx: 0, gy: 0, n: false }, _lk = V3();
 function updateLook(dt, t) {
   _lk.copy(camera.position).sub(_fw.setFromMatrixPosition(head.matrixWorld)).applyQuaternion(_qi.copy(neck.getWorldQuaternion(_q)).invert()).normalize();
-  const yaw = Math.atan2(_lk.x, _lk.z), front = sstep(1.7, 1.0, Math.abs(yaw)), w = ST.w.idle * front;
-  const c = Math.floor(t / 7.5), u = t - c * 7.5, r = Math.abs(Math.sin(c * 12.9898 + 4.1) * 43758.5453) % 1, st = 3.2 + 2 * r, away = c > 0 || t > 3 ? sstep(st, st + 0.12, u) * sstep(st + 1.5, st + 1.3, u) : 0, sd = r > 0.5 ? 1 : -1;
-  const Y = clamp(yaw, -0.5, 0.5), P = clamp(Math.asin(clamp(-_lk.y, -1, 1)), -0.2, 0.2), k = LOOK.n ? 1 - Math.exp(-dt * 4) : 1, ke = LOOK.n ? 1 - Math.exp(-dt * 16) : 1; LOOK.n = true;
+  const yaw = Math.atan2(_lk.x, _lk.z), front = sstep(1.7, 1.0, Math.abs(yaw)), w = (ST.w.idle + ST.w.wave) * front; LOOK.front = front;
+  const aw = ST.w.idle / Math.max(0.01, ST.w.idle + ST.w.wave), c = Math.floor(t / 7.5), u = t - c * 7.5, r = Math.abs(Math.sin(c * 12.9898 + 4.1) * 43758.5453) % 1, st = 3.2 + 2 * r, away = c > 0 || t > 3 ? aw * sstep(st, st + 0.12, u) * sstep(st + 1.5, st + 1.3, u) : 0, sd = r > 0.5 ? 1 : -1;
+  const Y = LOOK.Y = clamp(yaw, -0.5, 0.5), P = LOOK.P = clamp(Math.asin(clamp(-_lk.y, -1, 1)), -0.2, 0.2), k = LOOK.n ? 1 - Math.exp(-dt * 4) : 1, ke = LOOK.n ? 1 - Math.exp(-dt * 16) : 1; LOOK.n = true;
   LOOK.y += ((Y * 0.6 + 0.04 * sd * away) * w - LOOK.y) * k; LOOK.p += (P * 0.35 * w - LOOK.p) * k;
   // 頭で向ききれない分を目で補う
   LOOK.gx += (clamp((Y - LOOK.y) * 0.008 * (1 - away) + 0.0021 * sd * away, -0.0024, 0.0024) * w - LOOK.gx) * ke; LOOK.gy += ((clamp((LOOK.p - P) * 0.006, -0.0007, 0.0007) - 0.0006 * away) * w - LOOK.gy) * ke;
-  const h = ST.w.idle * front; PP[K.head] = lerp(PP[K.head], PP[K.head] * 0.4 + LOOK.p, h); PP[K.head + 1] = lerp(PP[K.head + 1], PP[K.head + 1] * 0.4 + LOOK.y, h);
+  const h = (ST.w.idle + ST.w.wave) * front; PP[K.head] = lerp(PP[K.head], PP[K.head] * 0.4 + LOOK.p, h); PP[K.head + 1] = lerp(PP[K.head + 1], PP[K.head + 1] * 0.4 + LOOK.y, h);
 }
 function animate(dt, t) {
   // ポーズの重み（指数補間でクロスフェード）
   const k = 1 - Math.exp(-dt * 4.2);
   for (const n of POSES) ST.w[n] += ((n === ST.pose ? 1 : 0) - ST.w[n]) * k;
-  PP.fill(0); let sw = 0;
+  stepRead(dt, t); PP.fill(0); let sw = 0;
   for (const n of POSES) {
     const w = ST.w[n]; if (w < 0.002) continue;
     TMP.fill(0); POSEFN[n](TMP, t, t - ST.since[n]);
@@ -2945,7 +3204,8 @@ function animate(dt, t) {
   // 本は「確認中」のときだけ表示（腕が胸元へ上がるのに合わせて現れる）
   const bookK = sstep(0.4, 0.85, ST.w.check);
   book.visible = bookK > 0.001; book.scale.setScalar(Math.max(bookK, 0.001));
-  RIB.mesh.visible = bookK > 0.6;
+  RIB.mesh.visible = bookK > 0.6 || (ST.w.read > 0.9 && !book.visible);
+  placeBook(sstep(0.62, 0.93, ST.w.read));
   root.updateMatrixWorld(true);
   // 本の姿勢（chest空間）を記録
   _bm.copy(chest.matrixWorld).invert().multiply(book.matrixWorld);
@@ -2957,10 +3217,11 @@ function animate(dt, t) {
   updateSleeves(dt); updateCape(t, dt); updateSkirts(t, dt); updateHair(t); if (!bangShadow) makeBangShadow(); updateOrnament(t); updateRibbon(dt);
   tassel.rotation.set(clamp(-dynTassel.off.z * 14 + dynTassel.w.x, -0.7, 0.7), 0, clamp(dynTassel.off.x * 14 + dynTassel.w.z + 0.03 * Math.sin(t * 1.3), -0.7, 0.7));
   // 表情とまばたき
-  const ft = faceTarget(t), fk = 1 - Math.exp(-dt * (ft === EXPR.surprise ? 13 : 5));   // 驚きは速く、ほかはゆっくり切り替える
+  const ft = faceTarget(t), fk = 1 - Math.exp(-dt * (ft === EXPR.surprise ? 13 : ST.pose === 'read' && READ.poke ? 9 : 5));   // 驚きは速く、ほかはゆっくり切り替える
   for (const n of FKEYS) if (n !== 'gx' && n !== 'gy') FACE[n] += (ft[n] - FACE[n]) * fk;
   GZ[0] += (ft.gx - GZ[0]) * fk; GZ[1] += (ft.gy - GZ[1]) * fk;
-  FACE.gx = Math.round(clamp(GZ[0] + LOOK.gx, -0.0026, 0.0026) / 1.5e-4) * 1.5e-4; FACE.gy = Math.round((GZ[1] + LOOK.gy) / 1.5e-4) * 1.5e-4;   // 細かい動きでは描き直さない
+  const rw = ST.w.read; FACE.gx = Math.round(clamp((GZ[0] + LOOK.gx) * (1 - rw) + READ.gx * rw, -0.0026, 0.0026) / 1.5e-4) * 1.5e-4; FACE.gy = Math.round(((GZ[1] + LOOK.gy) * (1 - rw) + READ.gy * rw) / 1.5e-4) * 1.5e-4;   // 細かい動きでは描き直さない
+  if (ST.pose === 'read' && READ.poke && READ.poke.t < 1.5) ST.nextBlink = Math.max(ST.nextBlink, t + 0.5);   // 見つめ始めはまばたきしない
   if (ST.blinkT < 0 && t > ST.nextBlink) { ST.blinkT = 0; }
   if (ST.blinkT >= 0) {
     ST.blinkT += dt; const d = 0.16; ST.blink = Math.sin(Math.PI * clamp(ST.blinkT / d, 0, 1));
@@ -2971,7 +3232,7 @@ function animate(dt, t) {
 // 待機の姿勢でケープの基準の向きを取る
 POSEFN.idle(PP, 0); applyBody(PP); root.updateMatrixWorld(true); armFrom(armR, K.aR); armFrom(armL, K.aL); bindCape();
 // URLハッシュでの初期状態（確認用）
-if (HASH.pose && POSEFN[HASH.pose]) { setPose(HASH.pose); for (const n of POSES) ST.w[n] = n === HASH.pose ? 1 : 0; ST.since[HASH.pose] = -10; }
+if (HASH.pose && POSEFN[HASH.pose]) { setPose(HASH.pose); for (const n of POSES) ST.w[n] = n === HASH.pose ? 1 : 0; ST.since[HASH.pose] = -10; READ.u = U_READ; }
 if (HASH.expr) setExpr(EXPR[HASH.expr] ? HASH.expr : parseFloat(HASH.expr) || 'auto');
 if (HASH.ui === '0') { document.getElementById('ui').style.display = 'none'; document.getElementById('view').style.display = 'none'; document.getElementById('hint').style.display = 'none'; document.getElementById('title').style.display = 'none'; }
 
@@ -2982,23 +3243,32 @@ if (HASH.ui === '0') { document.getElementById('ui').style.display = 'none'; doc
 const CAM0 = { yaw: parseFloat(HASH.yaw ?? 0), pitch: parseFloat(HASH.pitch ?? 0.03), dist: 4, face: 1 }, FOV0 = 28, TAN0 = 2 * Math.tan(FOV0 * Math.PI / 360);
 const orbit = { yaw: CAM0.yaw, pitch: CAM0.pitch, dist: CAM0.dist, ty: CAM0.yaw, tp: CAM0.pitch, td: CAM0.dist, spin: false, ptrs: new Map(), pinch0: 0, d0: 0, lastMove: 0, view: 'full', ease: 10 };
 const camTarget = V3(0, 0.9, 0);
+const _ray = new THREE.Raycaster(), _m2 = new THREE.Vector2(), _hs0 = V3(), _hs1 = V3();
+function hitChar(e) {
+  const r = canvas.getBoundingClientRect(); _ray.setFromCamera(_m2.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
+  for (const [y0, y1, R] of [[1.50, 1.62, 0.16], [1.02, 1.42, 0.25], [0.62, 1.02, 0.25], [0.1, 0.62, 0.28]]) if (_ray.ray.distanceSqToSegment(_hs0.set(0, y0, 0.03), _hs1.set(0, y1, 0.03)) < R * R) return true;
+  return false;
+}
+const tap = { x: 0, y: 0, t: 0, ok: false };
 canvas.addEventListener('pointerdown', (e) => {
+  tap.ok = !orbit.ptrs.size && e.button === 0; tap.x = e.clientX; tap.y = e.clientY; tap.t = performance.now();
   orbit.ease = 10; canvas.setPointerCapture(e.pointerId); orbit.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add('drag');
   if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; orbit.pinch0 = Math.hypot(a.x - b.x, a.y - b.y); orbit.d0 = orbit.td; }
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (tap.ok && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 7) tap.ok = false;
   const p = orbit.ptrs.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   if (orbit.ptrs.size === 1) { orbit.ty -= dx * 0.008; orbit.tp = clamp(orbit.tp + dy * 0.005, -0.35, 1.25); orbit.lastMove = performance.now(); }
   else if (orbit.ptrs.size === 2) { const [a, b] = [...orbit.ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); orbit.view = ''; orbit.td = clamp(orbit.d0 * orbit.pinch0 / Math.max(d, 1), CAM0.face * 0.8, CAM0.dist * 1.8); }
 });
 const endPtr = (e) => { orbit.ptrs.delete(e.pointerId); if (!orbit.ptrs.size) canvas.classList.remove('drag'); };
-canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+canvas.addEventListener('pointerup', (e) => { if (tap.ok && performance.now() - tap.t < 600 && hitChar(e)) pokeRead(simTime); tap.ok = false; endPtr(e); }); canvas.addEventListener('pointercancel', endPtr);
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); orbit.view = ''; orbit.ease = 10; orbit.td = clamp(orbit.td * Math.exp(e.deltaY * 0.0012), CAM0.face * 0.8, CAM0.dist * 1.8); }, { passive: false });
 const spinTo = (on) => { orbit.spin = on; spinBtn.classList.toggle('on', on); };
 // 顔・全身：いちばん近い回り方で正面へ戻り、ゆっくり寄る／引く
 function setView(v) { spinTo(false); orbit.view = v; orbit.ease = 3.2; orbit.ty = CAM0.yaw + Math.round((orbit.yaw - CAM0.yaw) / TAU) * TAU; orbit.tp = v === 'face' ? 0 : CAM0.pitch; orbit.td = v === 'face' ? CAM0.face : CAM0.dist; }
-canvas.addEventListener('dblclick', () => setView('full'));
+canvas.addEventListener('dblclick', (e) => { if (!(ST.pose === 'read' && hitChar(e))) setView('full'); });
 document.getElementById('vface').onclick = () => setView('face'); document.getElementById('vfull').onclick = () => setView('full');
 const spinBtn = document.getElementById('spin');
 spinBtn.onclick = () => spinTo(!orbit.spin);
