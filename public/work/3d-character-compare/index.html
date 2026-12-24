@@ -61,7 +61,7 @@ button:hover{background:var(--tint)}button[aria-pressed=true]{background:var(--c
 </style>
 <h2>司書の点数の動き</h2>
 <p>点が残っている周だけを打ってある。8周目のMALの72点は、Claudeが付けた点に同意したもの。12周目のClaudeの点は、GPTの指摘を受けて85から83に下げた後の数字。18周目に付けた95は、あとで自分から「甘かった」と認めた。GPTは20周目にも87点を付けているが、顔と上半身だけを見本と比べた点なので、線には入れていない。</p>
-<section id="score" class="paper"><svg id="g" role="img" aria-label="周ごとの点数の折れ線。MALは7周目65点から12周目82点、18周目90点、Claudeは8周目72点から完成版95点、GPTは12周目91点と15周目93点"></svg></section>
+<section id="score" class="paper"><svg id="g" role="img" aria-label="周ごとの点数の折れ線。MALは7周目65点から12周目82点、18周目90点、完成版95点、Claudeは8周目72点から完成版95点、GPTは12周目91点と15周目93点"></svg></section>
 
 <style>
 #duo{overflow:hidden}#two{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:var(--line);position:relative}
@@ -143,7 +143,7 @@ const V=[
 ["波","24周目 後ろ髪","Opus 5.6","後ろ髪にゆるいらせんの波を足した。横から見ても厚みがある。後ろと横から見るのがおすすめ。"],
 ["ひだ","25周目 ケープと袖","Opus 5.6","ケープと袖に、深さの違うひだとギャザーを入れた。髪の影も布に落ちる。"],
 ["立ち姿","26周目 手・立ち方・スカート","Opus 5.6","指を1本ずつ曲げ、重心を片足に寄せた。スカートのひだと裾の刺繍も細かくなった。"],
-["完成","仕上げ","Opus 5.6","26周目のあと、前髪、横髪の影、目尻、眉を数回に分けて詰めた。最後は眉を2mm下げて、MALの「完成でいい」。"]];
+["完成","仕上げ","Opus 5.6","26周目のあと、前髪、横髪の影、目尻、眉を数回に分けて詰めた。最後は眉を2mm下げて、MALの「完成でいい」。点は、MALもClaudeも95でそろった。"]];
 const GV=[
 ["初稿","R1の一発勝負","12月18日","頬とあごの赤みが強く、髪は太い筋。この時点で、翼も尻尾もドレスも形になっていた。","gp00"],
 ["小直し","R2a 同じ指示を2回","12月18日","髪飾りの花が細かくなり、ドレスの裾に模様が付いた。","gq00"],
@@ -160,7 +160,7 @@ const GV=[
 ["怒り","表情","12月21日","動きと表情を別々に選べるようにして、怒りを足した。","gq11"],
 ["今","表情","12月21日","怒りを操作パネルから外した。足してから12分後だった。MALの点は85〜90くらい。","gq12"]];
 const AL={gq08:"gq07",gq09:"gq07",gq11:"gq12"};
-const P={7:{M:65},8:{M:72,C:72},10:{M:80,C:78},11:{C:82},12:{M:82,C:83,G:91},13:{C:84},14:{C:86},15:{C:89,G:93},16:{C:91},18:{M:90,C:95},26:{C:93},27:{C:95}};
+const P={7:{M:65},8:{M:72,C:72},10:{M:80,C:78},11:{C:82},12:{M:82,C:83,G:91},13:{C:84},14:{C:86},15:{C:89,G:93},16:{C:91},18:{M:90,C:95},26:{C:93},27:{M:95,C:95}};
 const N={M:["MAL","#C8461A"],C:["Claude","#1D2A44"],G:["GPT","#7A5CC0"]};
 const A=[["f","全身"],["c","顔"],["d","斜め"],["s","横"],["b","後ろ"],["r","読書"]];
 const $=i=>document.getElementById(i),cid=n=>"cl"+String(n).padStart(2,"0"),U=k=>"data:image/webp;base64,"+IM[k];
@@ -208,7 +208,7 @@ function chart(){
  for(const n of w<560?[7,14,21,27]:[7,9,11,13,15,17,19,21,23,25,27])o+=`<text x="${X(n)}" y="${h-6}" text-anchor="middle">${n==27?"完成":n+"周"}</text>`;
  for(const k in N){const q=Object.entries(P).filter(a=>a[1][k]).map(a=>[+a[0],a[1][k]]);
   o+=`<polyline fill="none" stroke="${N[k][1]}" stroke-width="3" points="${q.map(a=>X(a[0])+","+Y(a[1])).join(" ")}"/>`+q.map(a=>`<circle cx="${X(a[0])}" cy="${Y(a[1])}" r="5" fill="${N[k][1]}"><title>${N[k][0]} ${a[0]==27?"完成版":a[0]+"周目"} ${a[1]}点</title></circle>`).join("");
-  const z=q[q.length-1];o+=`<text x="${X(z[0])+11}" y="${Y(z[1])+(k=="G"?-6:k=="C"?16:5)}" style="fill:${N[k][1]};font-weight:700">${N[k][0]} ${z[1]}</text>`}
+  const z=q[q.length-1];const s=k=="G"&&w<560;o+=`<text x="${s?X(q[0][0])-10:X(z[0])+11}" y="${s?Y(z[1])+2:Y(z[1])+(k=="G"?-6:k=="C"?18:-3)}"${s?` text-anchor="end"`:""} style="fill:${N[k][1]};font-weight:700">${N[k][0]} ${z[1]}</text>`}
  s.setAttribute("viewBox",`0 0 ${w} ${h}`);s.innerHTML=o}
 const ro=new ResizeObserver(chart);ro.observe($("g"));
 
