@@ -1,14 +1,14 @@
-# 麺から司書になるまで — AIがコードだけで作る3Dキャラの検証
+# 3つのAIが、自分のキャラをコードだけで3Dにするまで
 
 **見る:** https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-compare/
 
-Claudeがthree.jsのコードだけで作った3Dキャラ「ヴィクトリアン風の司書」を、初稿から完成版まで直した記録。
-29版を同じ角度・同じ大きさで撮り直し、スライダーで見比べられるようにした。各版の本物の3Dも、ページの中で動く。
-GPTの「龍エルフ」も、初稿と公開した13版の計14版を切り替えて見られる。
-猫耳の完成版と制作過程: https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-nekomimi/
-何を見て作ったかが分かるように、3つのAIの設定資料と、司書の資料と3Dを並べた比較も載せた。
+- 龍エルフ（GPT）16版: https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-compare/#gp
+- 司書（Claude）30版: https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-compare/#cl
+- 猫耳（Geminiが始めてClaudeが仕上げた）25版: https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-compare/#ne
 
-## 条件
+3体の全部の版を、同じ角度で撮り直して見比べられるようにした。各版の本物の3Dも、ページの中で動く。キャラの違う版どうしも並べられる。
+
+## 条件（司書）
 
 - 1つのHTMLファイルとthree.jsだけ。3D生成アプリ、Blender、外部の3Dモデルは使っていない。
 - 参照画像（設定画と追加資料）は、GPTとGeminiが描いたものを見ながら作った。
@@ -29,5 +29,5 @@ GPTの「龍エルフ」も、初稿と公開した13版の計14版を切り替�
 ## 注意
 
 - 点数はMAL、Claude、GPTが見て付けた感想で、正式なベンチマークではない。Claudeの点は自分の作品への自己採点。26周目から後の数回は、途中の版を載せていない。
-- 3つのAIのキャラは、かけた回数が違うので勝敗の比較ではない（司書は30周ほど、龍エルフは公開更新12回＋多数の内部修正、猫耳はGeminiだけで作った最後の版）。龍エルフの内部修正は正確な回数の記録がなく、MALの記憶では全部で30回ぐらい。
+- 3つのAIのキャラは、かけた回数が違うので勝敗の比較ではない（司書は30周ほど、龍エルフは公開更新14回＋多数の内部修正、猫耳は25版）。龍エルフの内部修正は正確な回数の記録がなく、MALの記憶では全部で30回ぐらい。
 - 3体とも、ネットで広まったAI擬人化を元にした非公式のキャラクターで、OpenAI、Anthropic、Googleとは関係がない。
