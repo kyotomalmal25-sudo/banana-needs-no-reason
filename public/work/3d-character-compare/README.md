@@ -32,9 +32,9 @@
 - 3つのAIのキャラは、かけた回数が違うので勝敗の比較ではない（司書は30周ほど、龍エルフは公開更新14回＋多数の内部修正、猫耳は25版）。龍エルフの内部修正は正確な回数の記録がなく、MALの記憶では全部で30回ぐらい。
 - 3体とも、ネットで広まったAI擬人化を元にした非公式のキャラクターで、OpenAI、Anthropic、Googleとは関係がない。
 
-## 龍エルフ V5（2026-12-27）
+## 龍エルフ V6（2026-12-28）
 
 - [最新版を動かす](https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-r2a/gpt/index.html)
-- [V4とV5を比較](https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-r2a/gpt/compare.html)
+- [V5とV6の目元を比較](https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-r2a/gpt/compare.html)
 
-追加改修では、閉じた翼の位置、衣装の白さ、薄い布のひだを調整した。上記の16版の制作記録と当時の採点は保存している。
+V5では、閉じた翼の位置、衣装の白さ、薄い布のひだを調整した。V6では、見本の両瞳の位置を基準に、目頭と目尻、まつ毛、二重、眉の輪郭を調整した。比較画面の「目元」「顔」「全身」で切り替えられる。上記の16版の制作記録と当時の採点は保存している。
