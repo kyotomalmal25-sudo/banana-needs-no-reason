@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>GPT  ·  龍エルフ 360°  ·  V6.1</title>
+<title>GPT  ·  龍エルフ 360°  ·  V6.2</title>
 <script src="three.min.js"></script>
 
 <style>
@@ -150,7 +150,8 @@ function grid(g,nu,nv,fn,col,kind=0,line=0,wrap=false,rev=false){
   let d=deform?deform(p,u,v):[0,0,0];
   b.p.push(p[0],-p[1],p[2]);b.c.push(c[0],c[1],c[2]);let attr=mouthFill?2+v:line;
   // Let the outline converge with the narrow end of each fringe.
-  if(kind===6.125)attr*=1-.94*sm((v-.956)/.044);
+  if(kind===6.125)attr*=1-.95*sm((v-.923)/.077);
+  if(kind===6&&flex===1)attr*=1-.87*sm((v-.899)/.101);
   if(kind===7&&g===waist)attr*=1-.33*sm((p[1]-295)/38);
   // Fold the upper crease (13) along the same blink as the lashes (6).
   if(g===features&&(flex===5||flex===6||flex===13)){
@@ -245,6 +246,8 @@ const vertex=`
    float k=smoothstep(205.,750.,y), ph=detail.w;
    float curl=smoothstep(208.,409.,y)*(.39+.61*k);
    float stream=1.64*t-.0069*y+q.z*.0055;
+   float drift=smoothstep(241.,668.,y);
+   q.x+=drift*(2.45*sin(t*1.78+ph-y*.016)+1.36*cos(t*2.28+ph*.75-y*.011));
    q.x+=k*(13.8*sin(stream)+4.6*sin(2.67*t-y*.011))
          +curl*(5.1*sin(1.93*t-y*.009+ph)+2.3*sin(3.01*t-y*.012+ph*.68))
          +k*bend.x*clamp(q.x/135.,-1.,1.)*23.;
@@ -412,6 +415,7 @@ const vertex=`
   vec3 n=normalize(normalMatrix*localN);
   #ifdef INK
     float pen=detail.y;
+    if(detail.x==6.||detail.x==6.125)pen+=min(.092*pix,.155)*smoothstep(.033,.164,pen);
     if(f==3.)pen*=1.-.94*smoothstep(794.,837.,-position.y)*smoothstep(328.,370.,abs(position.x));
     if(detail.x>=6. && detail.x<6.25){
      float crown=(1.-smoothstep(70.,98.,-position.y))*(1.-smoothstep(30.,60.,abs(position.x)));
@@ -457,13 +461,14 @@ const frag=`
    c=mix(mix(vec3(.423,.359,.534),C,.14),mix(vec3(.335,.261,.396),C,.113),close);
    float tips=smoothstep(160.,206.,P.y)*smoothstep(40.,64.,P.z);
    c=mix(c,vec3(.845,.77,.837),tips*.39);
-   if(D.z==1.)c=mix(c,vec3(.318,.25,.39),.41);
+   if(D.z==1.)c=mix(c,vec3(.56,.482,.663),.38);
+   else if(mode==6.)c=mix(c,vec3(.626,.544,.704),.165);
    float center=1.-smoothstep(39.,77.,abs(P.x));
    float roots=(1.-smoothstep(75.,110.,P.y))*center;
    c=mix(c,vec3(.835,.776,.895),.92*roots*smoothstep(-9.,16.,P.z));
    if(mode==6.125){
     c=mix(vec3(.395,.321,.442),vec3(.603,.512,.628),.19+.34*center);
-    if(D.y<.25)c=mix(c,vec3(.8,.725,.82),.36);
+    if(D.y<.25)c=mix(c,vec3(.8,.725,.82),.51);
     c=mix(c,vec3(.859,.804,.898),.93*(1.-smoothstep(80.,100.,P.y)));
    }
    if(mode==6. && D.z==0. && P.y<68. && abs(P.x)<55.)c=mix(c,vec3(.22,.173,.254),.64);
@@ -536,10 +541,13 @@ const frag=`
    float edge=1.-smoothstep(.015,.235,abs(n.z));
    float haze=.42*shade+.29*contact+.18*edge+.11*smoothstep(.75,1.,flank);
    float inkLevel=.077+haze*(1.145-.331*bangs);
+   float feather=smoothstep(99.,185.,P.y);
+   inkLevel*=1.-feather*(.113+.057*bangs);
+   inkLevel-=.073*rear*smoothstep(53.,127.,P.y);
    float pinch=(1.-smoothstep(76.,109.,P.y))*(1.-smoothstep(17.,74.,abs(P.x)));
    inkLevel+=.103*pinch+.085*(1.-smoothstep(45.,69.,P.z))*smoothstep(133.,198.,P.y);
-   inkLevel+=(.11+.052*shade)*rear*(1.-bangs)*(1.-.66*smoothstep(222.,451.,P.y));
-   inkLevel+=inside*(.58-.36*rear);
+   inkLevel+=(.075+.039*shade)*rear*(1.-bangs)*(1.-.66*smoothstep(222.,451.,P.y));
+   inkLevel+=inside*(.491-.32*rear);
    float tips=smoothstep(124.,191.,P.y)*bangs;
    inkLevel+=.078*tips+.074*pow(flank,4.);
    // Root folds in local head coordinates. The opposing banks taper
@@ -574,7 +582,7 @@ const frag=`
    float pane=5.+6.5*(1.-flank)+2.17*sin(.206*P.x+.078*P.z+u);
    float gap=abs(wave-122.)-pane;
    float crown=(1.-smoothstep(-1.05,1.11,gap))*smoothstep(-.18,.68,l);
-   c=mix(c,iced,crown*.84*(1.-.26*bangs));
+   c=mix(c,iced,crown*.68*(1.-.26*bangs)*(1.-.48*rear));
    float vaneEdge=smoothstep(.76,.94,flank)*smoothstep(155.,201.,P.y);
    c-=vec3(.037,.044,.028)*vaneEdge;
    if(!loose){
@@ -593,12 +601,38 @@ const frag=`
     float under=smoothstep(202.,323.,P.y)*(1.-smoothstep(658.,915.,P.y));
     float sideBounce=smoothstep(62.,212.,abs(P.x));
     float recess=smoothstep(.022,.25,1.-C.g);
-    c-=vec3(.062,.078,.051)*trough*smoothstep(122.,222.,P.y);
-    c-=vec3(.074,.092,.064)*under*(.71*recess+.29*shade)*(.49+.45*(1.-sideBounce));
+    c-=vec3(.037,.043,.033)*trough*smoothstep(122.,222.,P.y);
+    c-=vec3(.042,.056,.043)*under*(.71*recess+.29*shade)*(.49+.45*(1.-sideBounce));
     c=mix(c,iced,(.24*high+.14*trace)*smoothstep(141.,254.,P.y));
     float fall=smoothstep(182.,311.,P.y)*(1.-smoothstep(-202.,-107.,P.z));
     c=mix(c,iced,fall*(.083+.154*(1.-smoothstep(.37,.97,flank))));
-    c-=fall*vec3(.069,.086,.065)*smoothstep(.79,1.,flank);
+    c-=fall*vec3(.045,.06,.043)*smoothstep(.79,1.,flank);
+    // Directional pearl streaks are anchored to the strand coordinates.
+    float fiber=u+.094*sin(1.25*v+.2*u);
+    float shine=(1.-smoothstep(.039,.31,abs(fiber-.276)))*(.56+.44*sin(v*1.71+u*.63));
+    float ribbon=1.-smoothstep(.044,.58,abs(fiber+.264));
+    float glint=(1.-smoothstep(.008,.044,abs(fiber+.654)))*smoothstep(.16,.86,cos(v*1.39));
+    float veil=smoothstep(69.,156.,P.y)*(.51+.49*rear);
+    float line=abs(u-.348-.19*sin(v*.87+.75));
+    float brush=smoothstep(-.11,.87,cos(1.78*v+u*.63));
+    float fiberInk=(1.-smoothstep(.008,.091,line))*(.31+.69*brush);
+    float vein=abs(u+.54+.218*cos(.74*v+.85));
+    float pencilEnd=(1.-smoothstep(.005,.062,vein))*(1.-smoothstep(.13,.89,sin(.92*v)));
+    c-=vec3(.101,.123,.086)*(.87*fiberInk+.68*pencilEnd)*veil;
+    float lower=smoothstep(242.,440.,P.y);
+    c-=vec3(.054,.066,.042)*lower*(.4+flank*.6)*smoothstep(.14,.65,contact);
+    c-=vec3(.04,.05,.032)*smoothstep(.85,.987,flank)*veil;
+    c=mix(c,iced,veil*(.062+.097*ribbon+.35*shine+.32*glint));
+    c-=vec3(.026,.032,.023)*smoothstep(.72,.937,flank)*veil;
+   }
+   if(!loose && mode!=6.25){
+    float silk=smoothstep(86.,141.,P.y)*(1.-smoothstep(.55,.96,flank));
+    float blade=abs(u+.42+.164*sin(3.14*v+.067*P.x));
+    float accent=(1.-smoothstep(.01,.085,blade))*smoothstep(.025,.82,sin(4.6*v+P.x*.076));
+    c=mix(c,iced,.14*silk);
+    c-=vec3(.075,.089,.067)*silk*accent;
+    float glow=smoothstep(146.,183.,P.y)*smoothstep(.54,.98,flank)*bangs;
+    c=mix(c,vec3(1.,.907,.904),.139*glow);
    }
    if(mode==6.25){
     float turn=smoothstep(.463,.587,D.y);
@@ -1307,7 +1341,7 @@ function silkWave(g,path,tone,depthSide,count,seed){
     const inside=seed>=11&&seed<=19;
     const longer=seed>27&&seed<36;
     let drop=sm((y-308)/253),wave=sm((y-480)/290);
-    let len=inside?.523:longer?.632:.603;
+    let len=inside?.51:longer?.606:.591;
     let a=cl((y-272)/200);
     // Integral of the cubic easing curve so the slope is continuous.
     const shorten=(1-len)*(200*a*a*a*(1-.5*a)+max(0,y-472));
@@ -1347,9 +1381,79 @@ function silkWave(g,path,tone,depthSide,count,seed){
    }
    if(!close && (abs(seed-64)===10||seed>=240)){
     // This curl has its own clear arc above the larger shoulder waves.
-    pos=xyz(p)
+    pos=xyz(p);
+    if(seed>=240&&seed<250){
+     const s=Math.sign(pts[0][0]),f=sm((pos[1]-235)/330);
+     pos[1]-=f*(23+14*s);
+     pos[0]+=f*(13*sin(v*9+seed)+9*s);
+     pos[2]+=f*(5+5*s);
+    }
    }
-   return {pos,w,rx:max(fine?.21:.35,rx)*cap,rz:max(.138,rz)*cap}
+   // Keep the overlap at the roots. Distal locks flatten, then split into
+   // offset tips at different lengths along the same guide curve.
+   const lower=sm((pos[1]-178)/142), taper=sm((v-.51+.073*cos(phase))/.49);
+   if(close){
+    let face=sm((pos[2]-27)/27),free=sm((pos[1]-130)/86);
+    if(abs(seed-92)===1||abs(seed-97)===1){
+     const soft=sm((pos[1]-179)/116);
+     rx*=1-.14*soft;
+     pos[0]+=soft*(3.8*cos(v*10+phase*.7)+2.84*sin(phase));
+     pos[1]-=soft*(5.9*sin(phase)+1.4*part);
+    }
+    rx*=1-free*(.067+.074*face+.142*taper);
+    rz*=1-free*(.16+.12*face+.145*taper);
+    if(part&&face)pos[0]+=side*face*free*taper*(1.25+1.49*sin(phase+v*4.2));
+   }else{
+    const rear=sm((-pos[2]-57)/88),fall=sm((pos[1]-363)/280);
+    const lift=lower*(.65+.35*sm((v-.18)/.4));
+    const fineEnd=part?1:.5;
+    // Turn the lower side locks onto the back of the wing, above the
+    // tail root. Roll the tips inwards without changing the upper volume.
+    const row=abs(seed-64);
+    if(row===1||row===2||row===8){
+     const clear=sm((pos[1]-318)/180);
+     const curl=sm((pos[1]-504)/208);
+     const side=Math.sign(pts[0][0]);
+     pos[0]-=side*(clear*(13+row*.46)+curl*(20+7*sin(phase)));
+     pos[2]-=clear*(41+row*.84+11*cos(phase))+curl*12;
+     pos[1]-=curl*(row===1?54:27);
+     rx*=1-.149*clear;
+    }
+    if(row===8||row===2){
+     let end=sm((pos[1]-466)/177);
+     pos[1]-=end*(row===8?38:23);
+     pos[0]-=Math.sign(pts[0][0])*end*(row===8?32:21);
+    }
+    if(seed===15||seed===32||seed===30){
+     const gather=sm((pos[1]-494)/208);
+     pos[0]+=gather*(seed===15?-33:seed===30?12:8);
+     pos[1]-=gather*(seed===30?25:seed===32?41:65);
+    }
+    if(seed>=11&&seed<36){
+     let swept=sm((pos[1]-326)/305);
+     pos[0]+=swept*(11*sin(.026*pos[1]+phase)+9*cos(phase));
+     rx*=1-.2*swept;
+     rz*=1-.22*swept;
+    }
+    rx*=1-lift*(.105+.115*rear+.102*fall+(.18+.065*fineEnd)*taper);
+    rz*=1-lift*(.263+.136*rear+.084*fall+.142*taper);
+    let release=lower*sm((v-.43)/.45)*min(1,extent/16);
+    if(part){
+     let peel=side*(fine?-1:1)*release*(.25+.75*sin(PI*(.15+.79*taper)));
+     pos[0]+=peel*(4.6+3.2*sin(phase+v*8));
+     pos[2]+=peel*(4.5+1.8*cos(phase));
+    }
+    if(row<3||row===8||seed>=11&&seed<36){
+     // Ease the lower edge out of the bend before the last tapered turn.
+     const fold=sm((pos[1]-468)/165);
+     pos[0]*=1-.115*fold;
+     pos[1]-=fold*(part?16:3);
+     rz*=1-.132*fold;
+    }
+    pos[1]-=fall*taper*(16+24*sin(phase+part*1.5)+31*sm((abs(pos[0])-121)/65));
+   }
+   cap*=1-.85*sm((v-.875)/.125);
+   return {pos,w,rx:max(fine?.105:.19,rx)*cap,rz:max(.088,rz)*cap}
   });
   // Follow the offset curve so that curled tips keep a round edge.
   const frames=strip.map(({pos,w,rx,rz},j)=>{
@@ -1396,7 +1500,7 @@ function silkWave(g,path,tone,depthSide,count,seed){
     return tint(0xfffdff,0xab96c4,shade*(1-.32*sideLight))
    }
    return tint(0xfefcff,0xc3b2e0,shade)
-  },6,close?(fine?.149:.403):(fine?.32:.57),true);
+  },6,close?(fine?.139:extent<4?.203:.339):(fine?.236:extent<4?.212:extent<10?.352:.477),true);
   if(!close)deform=null;
  }
 }
@@ -1450,7 +1554,7 @@ for(let i=0;i<edges.length-1;i++){
  function mantle(u,t){
   const b=min(PI*.5,.014+t/join*(PI*.5-.014));
   const k=max(0,(t-join)/(1-join)),d=(end-159)*k;
-  const taper=1-sm((k-.18)/.82);
+  const taper=1-sm((k-.126)/.874);
   let a=mid+(u-.5)*(a1-a0)*1.075*taper;
   const shoulder=sm((d-8)/211);
   a+=.08*sin(b*3.4+.74)*sin(b*2)+.041*sin(a*3.7)*sm(b*1.5)
@@ -1473,7 +1577,8 @@ for(let i=0;i<edges.length-1;i++){
   y-=flank*sm((k-.65)/.35)*14;
   const fall=sm((y-198)/151)*(1.-.82*flank);
   z-=fall*(34+11*sin(seed)+11*sm((y-302)/111));
-  x+=fall*(12*sin(k*6.31+seed)+side*4.2);
+  x+=fall*(16*sin(k*6.31+seed)+side*3.2);
+  x+=sm((y-168)/198)*sin(k*5.1+.81)*cos(mid*1.1)*20;
   const limit=-208-.39*(y-308)+.0012*max(0,y-391)**2+.0018*max(0,y-465)**2;
   z+=sm((y-265)/82)*.5*(limit-z+sqrt((limit-z)**2+49));
   if(end>=450){
@@ -1484,7 +1589,7 @@ for(let i=0;i<edges.length-1;i++){
  }
  const waves=seq(80,t=>seq(32,u=>{
   let a=sin(tau*u),f=cos(tau*u),q=.5+.5*a,p=mantle(q,t);
-  let reach=sm(t/.245)*(1-sm((t-.58)/.42)),l=reach*(3.1+sm((t-.38)/.25)*8.1);
+  let reach=sm(t/.245)*(1-sm((t-.58)/.42)),l=reach*(3.1+sm((t-.38)/.25)*4.2);
   let offset=l*(f-.36);
   p[0]+=sin(mid)*offset;p[2]-=cos(mid)*offset;p[1]-=offset*.44*(1-sm(t/.35));
   return p
@@ -1495,7 +1600,7 @@ for(let i=0;i<edges.length-1;i++){
   let shade=.064+.05*sin(seed)+.34*b**6+.061*bell((f-.58)/.18)-.097*bell((f+.32)/.43);
   shade+=.025*bell((f+.071)/.23)*sin(PI*v)+.23*sm((v-.43)/.57);
   return tint(0xfffdff,0xa994c2,shade)
- },6,.46,true,true);
+ },6,.39,true,true);
  deform=null
 }
 flex=0;
@@ -1518,8 +1623,14 @@ for(let j=-4;j<=4;j++){
   path[k][4]*=.93;
   path[k][2]=mix(path[k][2],-82-(path[k][1]-220)*.246+abs(a)*62*sin((k-2)*.315)+24*cos(k*1.38+j*.85)+9*sin(k*1.7+j*1.4),.93*f+.07)
  }
- flex=1;silkWave(waist,path,.28,-1,3,15+j)
+ flex=1;silkWave(waist,path,.28,-1,2,15+j)
 }
+// Staggered S curves tie the lower fan together. The centre strand follows
+// the parting before it slips across the deeper, heavier layer.
+silkWave(waist,[[6,134,-117,.13],[3,186,-141,9,3],[-10,242,-173,15,5],[-14,305,-204,21,8],[1,369,-234,21,8],
+ [10,428,-258,18,6],[-13,487,-282,16,7],[-37,543,-304,12,6],[-20,594,-314,7,3],[17,633,-302,3],[34,646,-291,.035]],.008,-1,1,281);
+silkWave(waist,[[-2,185,-115,.055],[8,240,-159,4],[-3,324,-214,6.6],[17,404,-255,7.6],[6,468,-278,6],[-25,509,-294,4],[-49,558,-304,2.84],[-46,598,-305,.04]],.02,-1,1,283);
+silkWave(waist,[[-16,214,-153,.03],[-26,274,-188,2],[-22,328,-219,2.36],[-1,379,-245,2],[3,418,-266,1.45],[-4,458,-276,.03]],.04,-1,1,285);
 // The two back cascades descend beneath the crown.
 for(let s of sides){
  silkWave(waist,mirror([[48,175,-58,1],[64,203,-62,12],[93,251,-75,19],[122,322,-73,16],[126,379,-61,9],[145,411,-74,3],[156,410,-88,.2]],s),.006,-1,2,86+s);
@@ -1534,7 +1645,7 @@ for(let s of sides){
    let wave=sin(phase)+.24*sin(phase*1.83+.8*i);
    let x=9+17*i+(18+61*i)*sm((h+24)/314)+k*(i===0?14+14*t:19+22*t)*wave+10*t*s;
    let z=-76-28*sm((y-164)/70)-.31*max(0,h-35)+i*7+15*k*cos(phase-.51);
-   let w=(25+4*i+6*sin(phase+.9)+3.6*s*cos(i*1.83))*sm((y-179)/110)*(1-sm((t-.62)/.38));
+   let w=(25+4*i+6*sin(phase+.9)+3.6*s*cos(i*1.83))*sm((y-179)/110)*(1-sm((t-.64)/.36));
    return [x*s,y,z,.18+w,.14+w*.62]
   });
   silkWave(waist,p,.032+.025*i,-1,3,31+s*(i+1))
@@ -1542,6 +1653,19 @@ for(let s of sides){
  // Stagger the tips of the overlying locks at the waist.
  silkWave(waist,mirror([[24,152,-62,.4],[37,224,-111,20],[34,285,-159,31],[65,358,-195,33],[86,427,-228,25],[74,483,-241,19],[45,527,-273,17],[40,572,-296,12],[59,614,-304,7],[82,636,-298,2.4],[97,632,-283,.07]],s),.013,-1,1,242+s);
  silkWave(waist,mirror([[42,169,-57,.3],[53,232,-93,11],[63,303,-161,15],[94,360,-188,18],[118,410,-203,19],[124,459,-221,16],[111,503,-238,12],[112,553,-256,6],[132,587,-262,3],[148,591,-259,.11]],s),.076,-1,1,246+s);
+ // Follow the inner bend of the hanging curtain. A fine lock
+ // rolls outward at the last turn to break the repeated silhouette.
+ silkWave(waist,mirror([[51,161,-70,.36],[85,237,-92,4],[104,275,-163,5.3],[118,323,-211,4.65],[143,365,-200,3.4],[162,407,-180,2.07],[168+s*8,458+s*7,-169,.05]],s),.037,-1,1,268+s);
+ // Shallow locks ride over the rear panels. Each separates in the
+ // lower third and turns back at its own height above the tail.
+ silkWave(waist,mirror([[16,128,-97,.31],[17,195,-132,6,3],[16,257,-171,17,7],[23,325,-206,19,8],
+  [24+s*13,392,-242,16,6],[54+s*13,457,-265,14,5],[43+s*10,509,-285,8.3,4],[15+s*12,559+s*14,-299,3.8,2],[30+s*16,582+s*18,-303,.06]],s),.003,-1,1,252+s);
+ silkWave(waist,mirror([[41,153,-89,.1],[52,225,-133,6],[54,275,-177,13],[73,340,-218,16,8],
+  [83+s*7,389,-242,14,6],[56,461+s*18,-269,9],[61+s*6,507+s*11,-284,5],[95,560+s*16,-287,2.3],[88+s*12,596+s*18,-295,.08]],s),.02,-1,1,256+s);
+ silkWave(waist,mirror([[47,194,-120,.24],[53,270,-178,4],[92,344,-214,7],[95,418,-251,6.2],
+  [78+s*6,471,-264,5.1],[81+s*9,518,-282,3.8],[113+s*5,562+s*16,-277,1.81],[131+s*9,564+s*19,-257,.03]],s),.045,-1,1,260+s);
+ silkWave(waist,mirror([[60,190,-87,.21],[92,244,-130,5.5],[127,305,-187,6.9],[147,379,-202,5.13],[129,447,-225,3.19],
+  [132,512+s*17,-249,1.63],[158,540+s*17,-235,.04]],s),.033,-1,1,264+s);
  // Small secondary curls split from within the large waves.
  for(let i=0;i<2;i++){
   let x=98*i;
@@ -1576,11 +1700,16 @@ for(let s of sides){
    let [x,y,z,w]=p[0];
    p.splice(0,1,[min(x,55),min(146,y),z,1],[min(73,x+4),max(164,y+9),z,w*.65])
   }
-  let count=i<3||i===4||i===7?3:i===6||i===8||i===9?1:2;
+  let count=i===2||i===4?3:i===6||i===8||i===9?1:2;
   // Stagger the locks behind the ear, then let the tips turn away from the arm.
   const depth=[-10,-33,-3,-9,-2,-27,-13,-24,0,0,0,0,-32][i];
   const layered=p.map(([x,y,z,w],j)=>{
    let ease=sm((y-191)/137),a=(y-183)*.019+i*1.92+.24*s;
+   if(i===5||i===6){
+    x-=sm((x-156)/162)*(33+(i-5)*9);
+    y-=sm((y-325)/194)*(i===5?19:36);
+    w*=.83;
+   }
    let wave=(w>18?16:9)*sin(a)+6*sin(.52*a+1.3*i);
    let loose=i===2||i===4?.28:1;
    let dz=depth===0?0:ease*(depth+loose*wave)*(1-.54*sm((y-610)/365));
@@ -1600,7 +1729,7 @@ for(let s of sides){
   [[199,637,-112,.3],[238,745,-142,11],[337,809,-170,10],[367,849,-137,7],[362,884,-123,5],[332,913,-116,.16]]
  ];
  flyaways.forEach((p,i)=>{
-  if(i===0||i>3)return;
+  if(i===0||i>2)return;
   silkWave(waist,mirror(p,s),i>3?.114:.042,1,1,125+s*(i+1))
  });
  flex=0;
@@ -1614,6 +1743,9 @@ for(let s of sides){
  }
  silkWave(head,mirror([[4,71,39,.4],[37,85,54,15],[57,116,55,16],[66.9,159,54,10.72],[69.2,196.2,51+s,9.01],[55.2,256,55+s*2,7.79],[56.4,299,63+s*3,5.23],[71,325,58+s*3,2.49],[98,336+s,43+s*3,.052]],s),.026,1,3,92+s);
  silkWave(head,mirror([[45,96,43,.36],[66,142,41,8],[67,205,45,6],[54,249,46-s*3,5.2],[46,283,59-s*2,3],[54,309,69-s*2,.055]],s),.135,1,2,97+s);
+ // Fine cheek strands are attached to the same joint as the fringe.
+ silkWave(head,mirror([[52,117,53,.21],[63,155,65,1.37],[70,193,60,1.59],[63,228,64,1.24],[54,251,68,.94],[55+s*2,277+s*3,68,.035]],s),.023,1,1,270+s);
+ silkWave(head,mirror([[64,174,50,.23],[73,203,47,1.78],[61,249,49+s*2,2.14],[59,292,62,1.84],[78+s*2,315,61,.88],[89,317+s*3,57,.035]],s),.038,1,1,274+s);
  // A loose strand turns away just below each ear and rejoins at the shoulder.
  silkWave(head,mirror([[63,151,43,1],[69,182,55,2.9],[62,218,60,2.92],
   [53+s*2,246,60,2.5],[47+s*2,261,61,1.9],[42,274+s*3,66,1.23],[33+s*3,278,61,.053]],s),.05,1,1,94+s);
@@ -1643,7 +1775,9 @@ function forelock(path,tone=0,fine=false){
  const frames=seq(n,v=>{
   let [p,h,w]=frame(path,v);
   let bank=-.0096*p[0]+.069*sin(v*5+p[0]*.081);
-  let width=max(.033,p[3]),depth=width*(fine?.241:.142)+.107;
+  const free=sm((p[1]-127)/55);
+  let width=max(.033,p[3])*(1-free*(fine?.165:.041));
+  let depth=width*(fine?.21:.142-.026*free)+.107;
   let end=cl((v-.976)/.024),cap=sqrt(max(0,1-end*end));
   let side=add(mul(h,cos(bank)),mul(w,sin(bank)));
   let front=add(mul(w,cos(bank)),mul(h,-sin(bank)));
@@ -1664,7 +1798,7 @@ function forelock(path,tone=0,fine=false){
   shade+=.093*sm((v-.83)/.17)+.105*bell((v-.075)/.13);
   shade+=.125*bell((b+.36+.23*cos(PI*v))/.28)*sin(PI*v);
   return tint(0xfffdff,0xb29fcc,shade)
- },6.125,fine?.202:.436,true)
+ },6.125,fine?.171:.367,true)
 
 }
 // The swept locks leave two small triangles of forehead. Each starts
@@ -1679,10 +1813,11 @@ forelock([[-3,76,51,1],[-17,95,79,9.4],[-18.95,120,84.3,8.59],[-17.89,142,84.7,7
 forelock([[2,79,56,1],[12,102,84.3,9.12],[16.1,125,86.8,9.34],[16.3,149,86.5,7.84],[11.8,169,85.8,5.61],[6.97,186.8,82,.083]],.035);
 forelock([[-3,77,54,1],[-10.2,98,82,9.75],[-12.52,122,89.7,11.66],[-12.02,145,90.52,11.66],[-8.1,165,89.82,10.16],[-1.7,180,88.26,7.87],[5.24,191,87.5,4.83],[15.37,199.52,85,.062]],.03);
 // A slender strand turns across the front fan, gradually sinking back into it.
-forelock([[-1,80,56,.27],[-5.36,93,79.69,.68],[-8.46,108,91.33,.95],[-9.1,125,94.67,1.1],[-7.25,143,95.31,1.04],[-4.1,155,94.73,.95],[-.04,168,92.41,.72],[3.95,178.55,86.04,.028]],.042,true);
-forelock([[-2,79,56,.4],[2.7,101,85.95,9.45],[4.26,122,90.41,10.49],[2.46,140,91.19,9.84],[-1.28,151.6,91.95,6.27],[-12.1,162.63,91.61,.05]],.015);
+forelock([[-1,80,56,.27],[-5.36,93,79.69,.68],[-8.46,108,91.33,.95],[-9.1,125,94.67,1.1],[-7.25,143,95.31,1.04],[-4.1,155,94.73,.95],[-.04,168,93.21,.72],[6.9,182.3,87.3,.024]],.042,true);
+forelock([[-2,79,56,.4],[2.7,101,85.95,9.45],[4.26,122,90.41,10.49],[2.46,140,91.19,9.75],[.73,151.6,91.38,6.31],[-1.7,164.7,90.97,2.82],[-5.3,174.13,89.1,.061]],.015);
+forelock([[8,91,73,.19],[12,111,90.21,.85],[11.02,136,92.64,.96],[4.8,154,93.57,.83],[-3.2,165,93,.49],[-11.3,171.95,88.3,.025]],.04,true);
 for(let s of sides){
- forelock(mirror([[15,96,74,.31],[24,117,84,1.21],[28.3,141,84,1.2],[36.3,161,80,.84],[47.36+s*.54,176.45,70,.025]],s),.065,true)
+ forelock(mirror([[15,96,74,.31],[23,117,85,1.12],[25.9,141,85.37,1.17],[33.72+s*.27,161,81,.81],[46.16+s*.54,177.35,71,.025]],s),.065,true)
 }
 for(let s of sides){
  forelock(mirror([[58,141,60,.4],[61.33,166,64,1.05],[61.31,189.22,64,.63],
@@ -1754,13 +1889,13 @@ const tuft=pivot(head,-1.45,72.7,44.9);
   let twist=.5*sin(PI*2.3*v-.61)+.15;
   let r=max(.014,p[3]),side=add(mul(h,cos(twist)),mul(w,sin(twist)));
   let depth=add(mul(w,cos(twist)),mul(h,-sin(twist)));
-  return [xyz(p),mul(side,r),mul(depth,r*.249)]
+  return [xyz(p),mul(side,r*.911),mul(depth,r*.221)]
  });
  deform=(_,u,v)=>[v,0,0];
  grid(tuft,28,104,(u,v)=>{
   let [p,h,w]=frames[Math.round(v*104)],a=tau*u,b=sin(a);
   return [...add(p,add(mul(h,b),mul(w,cos(a)+.55*(1-b*b)))),b]
- },0xfffaff,6.25,.706,true);
+ },0xfffaff,6.25,.609,true);
  deform=null
 }
 
