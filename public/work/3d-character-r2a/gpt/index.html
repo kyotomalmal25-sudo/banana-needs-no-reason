@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>GPT  ·  龍エルフ 360°  ·  V6.2</title>
+<title>GPT  ·  龍エルフ 360°  ·  V6.3</title>
 <script src="three.min.js"></script>
 
 <style>
@@ -568,6 +568,16 @@ const frag=`
     inkLevel-=front*flow*.137*exp(-.21*(arc-2.66)*(arc-2.66));
    }
    inkLevel+=.089*bangs*smoothstep(.67,.98,flank);
+   // Contact at the base of the horn fades down the tucked strands.
+   if(!loose && mode==6. && P.y>112. && P.y<209.){
+    float root=smoothstep(63.,78.,abs(P.x))*(1.-smoothstep(80.,97.,abs(P.x)));
+    root*=1.-smoothstep(14.,39.,abs(P.z-5.));
+    float under=1.-smoothstep(0.,23.,abs(P.y-145.+.012*(P.z-5.)*(P.z-5.)));
+    float curl=u+.12*sin(.104*P.y+.034*P.z);
+    float split=1.-smoothstep(.008,.093,abs(curl+.41));
+    float rimShade=smoothstep(.46,.95,flank);
+    inkLevel+=root*(.60*under+.21*split+.16*rimShade)*smoothstep(112.,131.,P.y)*(1.-smoothstep(178.,209.,P.y));
+   }
    // A broad reflection on the fringe leaves the thin return edges readable.
    inkLevel-=.091*bangs*smoothstep(83.,108.,P.y)*(1.-smoothstep(158.,192.,P.y))*(1.-smoothstep(.52,.93,flank));
    inkLevel+=.116*inside*smoothstep(174.,241.,P.y);
@@ -1510,17 +1520,17 @@ for(let s of sides){
   let a=.91+u*1.37+.19*v-.18*sin(PI*u)*sin(v*PI);
   let low=191+14*cos(PI*u)+46*sm((u-.49)/.33)-4.3*sin(PI*u)+1.29*sin(u*29);
   let y=mix(115,low,v),q=headrow(y);
-  let inside=1.12+6.9*sin(v*PI)*sin(PI*u)+2.84*sm((v-.35)/.4)-1.6*sm((v-.91)/.09);
+  let inside=1.12+3.7*sin(v*PI)*sin(PI*u)+2.24*sm((v-.35)/.4)-1.6*sm((v-.91)/.09);
   let depth=q[2]+inside;
   let z=q[3]+depth*cos(a);
   let x=(q[1]+inside)*sin(a);
   if(cos(a)>0)x+=2.35*pow(cos(a),2);
-  return [x*s,y,z]
+  return [x*s,y,z,.57*cos(34*u+2.8*v)]
  }
  grid(head,60,52,temple,(u,v)=>{
   let fold=.5+.5*cos(39*u+3.2*v+sin(6*u-3*v));
-  return tint(0xb4a9c4,0x665477,.12+.27*fold**3+.44*bell((v-.65)/.29)+.19*sm((.32-u)/.23))
- },4,.37,false,s<0);
+  return tint(0xede7fb,0x9984af,.12+.27*fold**3+.44*bell((v-.65)/.29)+.19*sm((.32-u)/.23))
+ },6,.19,false,s<0);
 }
 const crownStart=batches.get(head).p.length;
 const headHairStart=batches.get(head).ix.length;
@@ -1738,7 +1748,7 @@ for(let s of sides){
   let a=.62+j*.46;
   silkWave(head,seq(6,(v,i)=>{
    let b=v*(1.42+.66*(1-cos(a))*.5);
-   return [s*(84-15*sm((v-.69)/.31))*sin(a)*sin(b),158-94*cos(b),-4+88*cos(a)*sin(b),[4,12,17,20,20,16,.2][i],[4,9,12,12,11,8,.2][i]]
+   return [s*(84-15*sm((v-.69)/.31)-(j===2?9*sm((v-.54)/.31):0))*sin(a)*sin(b),158-94*cos(b),-4+88*cos(a)*sin(b),[4,12,17,20,20,16,.2][i],[4,9,12,12,11,8,.2][i]]
   }),.048,1,1,80+j*s)
  }
  silkWave(head,mirror([[4,71,39,.4],[37,85,54,15],[57,116,55,16],[66.9,159,54,10.72],[69.2,196.2,51+s,9.01],[55.2,256,55+s*2,7.79],[56.4,299,63+s*3,5.23],[71,325,58+s*3,2.49],[98,336+s,43+s*3,.052]],s),.026,1,3,92+s);
@@ -1749,17 +1759,50 @@ for(let s of sides){
  // A loose strand turns away just below each ear and rejoins at the shoulder.
  silkWave(head,mirror([[63,151,43,1],[69,182,55,2.9],[62,218,60,2.92],
   [53+s*2,246,60,2.5],[47+s*2,261,61,1.9],[42,274+s*3,66,1.23],[33+s*3,278,61,.053]],s),.05,1,1,94+s);
+ // Flat, swept locks wrap around the skull from the horn to the back of
+ // the ear. The wide axis of each lock runs along the side of the head.
+ function sweep(path,tone,ink){
+  const n=(path.length-1)*9,sections=seq(n,t=>frame(path,t));
+  grid(head,20,n,(u,v)=>{
+   const [p,h,w]=sections[Math.round(v*n)],b=cos(u*tau),f=sin(u*tau);
+   const width=max(0,p[3]),thickness=max(0,p[4]);
+   const bow=(1-b*b)*.51;
+   const q=add(xyz(p),add(mul(w,b*width),mul(h,(f+bow)*thickness)));
+   return [q[0]*s,q[1],q[2],b]
+  },(u,v)=>{
+   const b=cos(u*tau),crease=b+.19*sin(v*6.8);
+   const shade=tone+.39*b**4+.16*bell((crease+.48)/.18)+.24*bell((v-.23)/.18);
+   return tint(0xfffdff,0xb29fcc,shade)
+  },6,ink,true,s<0)
+ }
+ sweep([[62,118,0,0,0],[74,137,-1,11,2],[80,154,-3,14,2.6],
+  [82,168,-8,13,2.6],[79,182,-17,10.5,2.1],[77,201,-25,8,1.5],
+  [75,222,-31,4.2,.9],[72,239,-29,0,0]],.14,.29);
+ sweep([[62,119,14,0,0],[74,136,15,8,1.6],[80,151,15,11.6,2.3],
+  [82,164,10,11.5,2.2],[81,174,3,9,1.91],[77,185,-7,6,1.5],
+  [75,203,-16,3.2,1.1],[74,215,-24,0,0]],.04,.29);
+ sweep([[61,121,21,0,0],[73,140,26,6.8,1.46],[78,157,25,10,2.25],
+  [79.4,170,19,9.5,1.9],[77.6,180,10,7.3,1.74],[72,192,1,5.5,1.2],
+  [69,210,-4,3.2,.7],[65,228,-7,0,0]],.044,.26);
+ // The narrow return turns down in front of the ear, blending into
+ // the longer face-framing lock instead of ending against the helix.
+ sweep([[61,117,27,0,0],[72,141,36,7,1.85],[76.5,160,35,10,2.3],
+  [77,175,29,10.5,2.34],[76,191,23,9.2,2],[73,209,20,7.9,1.8],
+  [69,229,21,4.53,1.08],[73,246,28,0,0]],.085,.28);
+ sweep([[68,129,22,0,0],[78,145,24,2,1],[82,157,21,2.67,1.12],
+  [84,167,13.5,2.43,.93],[85,175,4.2,1.68,.68],[85,181,-5,.82,.37],
+  [84.2,185,-10.5,0,0]],.015,.19);
  // Temple roots sweep under each horn. The near lock covers the
  // front of the ear, while its shorter neighbour turns over the rim.
- silkWave(head,mirror([[42,95,21,2],[68,119,18,11],[73,148,14,13],[74,171,24,9],[71,199,29,6.8],[68,225,35,4],[76,250,39,1.92],[84,255,43,.045]],s),.14,1,2,162+s);
+ silkWave(head,mirror([[42,95,21,2],[68,119,18,11],[71,148,14,11],[69,171,24,7.6],[69,199,29,5.8],[68,225,35,4],[76,250,39,1.92],[84,255,43,.045]],s),.14,1,2,162+s);
  silkWave(head,mirror([[45,113,-2,2],[69,131,-4,12],[74,152,-4,13],[75,169,-18,10],[76,181,-29,6.6],[74,207,-41,1.2],[73,214,-44,.1]],s),.18,1,1,159+s);
  silkWave(head,mirror([[55,112,23,.1],[68,137,32,5],[71,170,38,4],[70,195,38,3.6],[67,216,44,2.5],[70,237,39,1.2],[79,243,43,.07]],s),.01,1,1,170+s);
  // Tucked locks cover the nape, underneath the exposed edge of each ear.
  silkWave(head,mirror([[56,116,-10,.1],[71,148,-14,10,10],[75,178,-26,9.3,17],[70,198,-29,12,21],[67,224,-26,13,23],[62,246,-30,12,15],[57,277,-34,9,7],[63,308,-37,.07]],s),.26,1,1,225+s);
- silkWave(head,mirror([[53,113,8,.03],[70,138,6,7.5],[76,155,16,8.33],[76,177,23,7.42],[75,195,26,6.84],[75,221,24,4.8],[81,242,28,2.67],[91,252,34,.05]],s),.042,1,1,228+s);
+ silkWave(head,mirror([[53,113,8,.03],[70,138,6,7.5],[73,155,16,7.6],[72.5,177,23,6.6],[72,195,26,6.4],[75,221,24,4.8],[81,242,28,2.67],[91,252,34,.05]],s),.042,1,1,228+s);
  // One fine, separate wisp sweeps behind the ear.
- silkWave(head,mirror([[63,116,16,.035],[79,135,18,1.34],[90,151,6,1.57],[99,164,-16,1.18],[105,178,-29,.98],[99,191,-48,.08]],s),.021,1,1,172+s);
- silkWave(head,mirror([[68,124,-3,.04],[89,154,-28,5.3],[93,181,-49,4.7],[87,211,-51,3.2],[90,229,-48,1.25],[103,242,-41,.035]],s),.18,1,1,175+s);
+ silkWave(head,mirror([[63,116,16,.035],[76,139,13,1.02],[85,154,3,1.04],[95,168,-17,1.09],[104,180,-33,.68],[102,191,-48,.03]],s),.021,1,1,172+s);
+ silkWave(head,mirror([[68,124,-3,.04],[79.9,154,-29,3.8],[89,181,-49,4.5],[87,211,-51,3.2],[90,229,-48,1.25],[103,242,-41,.035]],s),.18,1,1,175+s);
  // The upper flyaway comes out from under the horn, then curls back over the rim.
  if(s<0)silkWave(head,mirror([[67,124,14,.033],[75,149,29,1.13],[80,172,40,1.17],[84,190,31,.88],[95,207,19,.025]],s),.025,1,1,180+s);
  // Short inward curls frame the cheeks, clear of the outer lashes.
