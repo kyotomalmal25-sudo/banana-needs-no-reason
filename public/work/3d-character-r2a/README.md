@@ -10,3 +10,10 @@
 - `gpt/three.min.js` : shared local Three.js r160 (MIT)
 
 The evaluation page loads the current GPT model from this folder. Earlier evaluation snapshots remain available in Git history and the making-of page. The other characters and reference materials are unchanged.
+
+## Stand-alone pages
+
+- `claude-original/index.html` : librarian, redesigned closer to the original character (latest)
+- `claude-trial/index.html` : librarian, previous finished version
+- `claude-duo/index.html` : both librarians side by side, rotated together
+- `nekomimi/index.html` : cat-ear character, finished version

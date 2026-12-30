@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>3つのAIが、自分のキャラをコードだけで3Dにするまで</title>
-<meta name="claude:search" content="AIがコードだけで作った3Dキャラ3体（龍エルフ16版、司書30版、猫耳25版）の制作過程を1ページで見比べる。タブでキャラを替え、スライダーで版を動かし、2つの版を重ね、設定画と並べ、本物の3Dを回せる。">
+<meta name="claude:search" content="AIがコードだけで作った3Dキャラ3体（龍エルフ21版、司書30版と原作版7版、猫耳25版）の制作過程を1ページで見比べる。タブでキャラを替え、スライダーで版を動かし、2つの版を重ね、設定画と並べ、本物の3Dを回せる。">
 <meta name="description" content="龍エルフ、司書、猫耳。AIがコードだけで作った3Dキャラ3体が、初稿から今までどう変わったかを見比べるページ。">
-<meta property="og:title" content="3つのAIが、自分のキャラをコードだけで3Dにするまで"><meta property="og:description" content="龍エルフ16版、司書30版、猫耳25版を、同じ角度で見比べる制作の記録。"><meta property="og:type" content="website">
+<meta property="og:title" content="3つのAIが、自分のキャラをコードだけで3Dにするまで"><meta property="og:description" content="龍エルフ、司書、猫耳。ブラウザでそのまま回せる3Dと、初稿から今までの制作の記録。"><meta property="og:type" content="website"><meta property="og:image" content="https://kyotomalmal25-sudo.github.io/banana-needs-no-reason/work/3d-character-compare/share.jpg"><meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;700&family=Inter+Tight:wght@600;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--ink:#101828;--char:#1D2A44;--slate:#3A4256;--gra:#4F5768;--tint:#FFF2EA;--line:#EFE3DB;--hot:#C8461A;--paper:#fff}
@@ -22,15 +22,26 @@ button:hover{background:var(--tint)}button[aria-pressed=true]{background:var(--c
 body{transition:background .3s}
 body[data-w=gp]{background:linear-gradient(#F7F4FF,#DDD3F6) fixed;--hot:#6B4BB8;--tint:#F3EEFF;--line:#E2DAF3}
 body[data-w=ne]{background:linear-gradient(#F2FAFF,#CFE9FB) fixed;--hot:#3A3488;--tint:#EBF5FF;--line:#D5E6F3}
-[hidden]{display:none!important}h1{word-break:auto-phrase;text-wrap:balance}body:not([data-w=cl]) #pic{background:#F1EFFB}#film button{overflow:hidden;text-overflow:ellipsis}@media(max-width:600px){h1 br{display:none}}
+[hidden]{display:none!important}h1{word-break:auto-phrase;text-wrap:balance}body[data-w=gp] #pic,body[data-w=ne] #pic{background:#F1EFFB}#film button{overflow:hidden;text-overflow:ellipsis}@media(max-width:600px){h1 br{display:none}}
 #best{border:1px solid var(--line);align-self:flex-start}#film i{display:block;height:4px;border-radius:4px;margin:2px 3px 0}#leg{font-size:14px;color:var(--gra);display:flex;gap:4px 18px;flex-wrap:wrap;padding-bottom:8px}#leg i{display:inline-block;width:18px;height:4px;border-radius:4px;vertical-align:middle;margin-right:6px}
 #fin{padding:clamp(14px,2vw,24px);overflow-x:auto}#fin table{border-collapse:collapse;width:100%;min-width:520px}#fin th,#fin td{text-align:left;padding:10px 14px 10px 0;border-bottom:1px solid var(--line);font-weight:400}#fin thead th{font-size:14px;color:var(--gra)}#fin tbody th{font-weight:700}#fin td b{font:700 30px/1.1 "Inter Tight",sans-serif;margin-right:6px}#fin small{font-size:14px;color:var(--gra)}
 #dra{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));overflow:hidden}#dra figure{margin:0}#dra img{width:100%}#dra figcaption{font-size:14px;padding:6px 8px 10px}
 @media(max-width:900px){#dra{display:flex;overflow-x:auto}#dra figure{width:190px;flex:none}}
 </style></head><body><main>
 <h1>3つのAIが、自分のキャラを<br>コードだけで3Dにするまで</h1>
-<p>GPTの龍エルフが16版、Claudeの司書が30版、Geminiが始めてClaudeが仕上げた猫耳が25版。ここまでの制作記録を、同じ角度で撮り直して並べた。</p>
-<section class="paper" aria-label="龍エルフの最新改修"><h2 style="margin:0 0 8px">龍エルフの追加改修 V6.3</h2><p>12月27日のV5で翼と衣装を調整。12月28日のV6では、目頭と目尻の形、まつ毛、二重のライン、眉の位置を見本に合わせて調整した。V6.1では目元を保ち、頭頂の丸みと前髪の分け目、額の見え方、顎先を微調整した。12月30日のV6.2では、顔と分け目を保ちながら、前髪と頬にかかる毛束を薄くした。後ろ髪は重なる部分の影を淡くし、毛先の長さと揺れ方に差をつけた。V6.3では、左右の角の下から耳の後ろへ流れる毛束を加え、こめかみの下地を周囲の髪になじませた。以下の制作記録と採点は改修前の版を収録している。</p><p style="margin-bottom:0"><a href="../3d-character-r2a/gpt/index.html">V6.3を動かす</a>　・　<a href="../3d-character-r2a/gpt/compare.html">V6.2とV6.3の角まわりを比較</a></p></section>
+<p>龍エルフはGPT、司書はClaude、猫耳はGeminiが始めてClaudeが仕上げた。3体とも、3D生成アプリもBlenderも使わず、コードだけでできている。下の3体は、開くとそのまま動く。</p>
+<style>
+#open{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:26px 0 40px}#open a{display:block;color:inherit;text-decoration:none;overflow:hidden}#open img{width:100%;height:auto;aspect-ratio:4/5;object-fit:cover}#open span{display:block;padding:12px 16px 16px;font-size:15px;color:var(--slate);line-height:1.6}#open b{display:block;color:var(--ink);font-size:18px}#open i{font-style:normal;color:var(--hot);font-weight:500}#open a:hover i{text-decoration:underline}
+#also{margin:-22px 0 40px;font-size:15px}main a{color:var(--hot)}
+@media(max-width:600px){#open{gap:8px}#open span{padding:8px 9px 12px;font-size:13px}#open b{font-size:14px;line-height:1.4}}
+</style>
+<div id="open">
+<a class="paper" href="../3d-character-r2a/claude-original/"><img src="card-librarian.webp" alt="司書 原作版の3D" width="720" height="900"><span><b>司書 原作版</b>Claudeが制作<br><i>動かす</i></span></a>
+<a class="paper" href="../3d-character-r2a/gpt/index.html"><img src="card-dragon.webp" alt="龍エルフ V6.3の3D" width="720" height="900"><span><b>龍エルフ V6.3</b>GPTが制作<br><i>動かす</i></span></a>
+<a class="paper" href="../3d-character-r2a/nekomimi/"><img src="card-cat.webp" alt="猫耳 完成版の3D" width="720" height="900"><span><b>猫耳 完成版</b>GeminiからClaudeへ<br><i>動かす</i></span></a>
+</div>
+<p id="also">ドラッグで回り、ポーズと表情を選べる。司書は、<a href="../3d-character-r2a/claude-duo/">前の完成版と原作版を並べて同時に回す</a>こともできる。</p>
+<h2 style="margin-top:0">版をたどる</h2>
 <style>
 #stage{margin-top:18px;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:1fr auto;overflow:hidden}
 #pic{grid-row:1/3;position:relative;aspect-ratio:3/4;height:clamp(560px,calc(100vh - 190px),900px);max-width:52vw;background:#F7E9DC;overflow:hidden;touch-action:pan-y}
@@ -51,7 +62,7 @@ body[data-w=ne]{background:linear-gradient(#F2FAFF,#CFE9FB) fixed;--hot:#3A3488;
 #film button[aria-current=true]{color:var(--hot);font-weight:700}#film button[aria-current=true] img{border-color:var(--hot)}
 @media(max-width:860px){#stage{grid-template-columns:minmax(0,1fr);grid-template-rows:none}#pic{grid-row:auto;max-width:none;width:100%;height:auto;max-height:62vh}#pic img{object-fit:contain}#pts{min-height:0}#ctl{order:1}#side{order:2;padding-bottom:22px}#film{display:flex;overflow-x:auto;gap:6px}#film button{width:70px}}
 </style>
-<div class="seg" style="margin:12px 0 14px" id="who" role="group" aria-label="キャラ"><button data-w="gp">龍エルフ（GPT）</button><button data-w="cl">司書（Claude）</button><button data-w="ne">猫耳（Gemini→Claude）</button></div>
+<div class="seg" style="margin:12px 0 14px" id="who" role="group" aria-label="キャラ"><button data-w="og">司書 原作版（Claude）7版</button><button data-w="cl">司書（Claude）30版</button><button data-w="gp">龍エルフ（GPT）21版</button><button data-w="ne">猫耳（Gemini→Claude）25版</button></div>
 <section id="stage" class="paper" aria-label="版の見比べ">
  <div id="pic"><img id="ia" alt=""><img id="ib" alt=""><i id="bar"></i><span class="tag" id="tl"></span><span class="tag" id="tr"></span></div>
  <div id="side"><div id="word" aria-live="polite"></div><div><div id="ttl"></div><div id="mdl"></div></div><p id="txt"></p><button id="best"></button><div id="pts"></div></div>
@@ -64,31 +75,41 @@ body[data-w=ne]{background:linear-gradient(#F2FAFF,#CFE9FB) fixed;--hot:#3A3488;
  </div>
 </section>
 
+<div data-for="og"><style>
+#opairs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}#opairs figure{margin:0;overflow:hidden}#opairs div{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:var(--line)}#opairs img{width:100%;aspect-ratio:3/4;object-fit:cover;background:#fff}#opairs figure:nth-child(n+4) img{aspect-ratio:1}#opairs figcaption{padding:12px 16px 16px;font-size:15px;color:var(--slate);line-height:1.6}#opairs b{display:block;color:var(--ink);font-size:18px}
+@media(max-width:900px){#opairs{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){#opairs{grid-template-columns:1fr}}
+</style>
+<h2>見本の絵と、今の3D</h2>
+<p>前の司書は正面の絵を中心に作り、横と後ろは想像で埋めていた。原作版は、先に8方向の絵とスカートの分解図をそろえてから始めた。</p>
+<div id="opairs"></div>
+</div>
 <div data-for="gp"><h2>小さな龍と会う</h2>
 <p>「創作」のモーション。前は魔法を出したところで動きが終わっていた。猫耳の「星をつかまえる」を見たGPTが、足りないのは演技だと自分で書き、次の更新で12秒の場面にした。</p>
 <div id="dra" class="paper"></div>
 <h2>龍エルフの点</h2>
-<p>MALの点は、12月19日が「コードだけと考えれば85、普通に見れば70」、21日が「85〜90くらい」。26日にGPTが91、27日にClaudeが92。Claudeが今の版で一番弱いとした所は、横から見たときに、肩から落ちる布が太い筒に見えること。ここは直さず、MALが完成とした。</p>
+<p>12月26日にGPTが91、27日にClaudeが92。どちらもV5より前の版に付けた点。Claudeが一番弱いとした所は、横から見たときに、肩から落ちる布が太い筒に見えることだった。</p>
+<h2>V6.2とV6.3の違い</h2>
+<p>角の下から耳の後ろへ流れる毛束を足した所だけを、<a href="../3d-character-r2a/gpt/compare.html">2体を同時に動かして比べるページ</a>がある。</p>
 </div>
 <div data-for="cl"><style>
 #score{padding:clamp(16px,2.4vw,30px)}#g{width:100%;height:320px;display:block}#g text{font:500 14px "IBM Plex Sans JP",sans-serif;fill:var(--gra)}
 </style>
 <h2>司書の点数の動き</h2>
-<p>点が残っている周だけを打ってある。8周目のMALの72点は、Claudeが付けた点に同意したもの。12周目のClaudeの点は、GPTの指摘を受けて85から83に下げた後の数字。18周目に付けた95は、あとで自分から「甘かった」と認めた。完成のあとの「最終調整」は、MALはまだ点を付けていない。GPTは20周目にも87点を付けているが、顔と上半身だけを見本と比べた点なので、線には入れていない。</p>
-<section id="score" class="paper"><svg id="g" role="img" aria-label="周ごとの点数の折れ線。MALは7周目65点から12周目82点、18周目90点、完成版95点、Claudeは8周目72点から完成版95点と最終調整96点、GPTは12周目91点、15周目93点、完成版93点"></svg></section>
+<p>点が残っている周だけを打ってある。12周目のClaudeの点は、GPTの指摘を受けて85から83に下げた後の数字。18周目に付けた95は、あとで自分から「甘かった」と認めた。GPTは20周目にも87点を付けているが、顔と上半身だけを見本と比べた点なので、線には入れていない。</p>
+<section id="score" class="paper"><svg id="g" role="img" aria-label="周ごとの点数の折れ線。Claudeは8周目72点から完成版95点と最終調整96点、GPTは12周目91点、15周目93点、完成版93点"></svg></section>
 
 <style>
 #pairs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}#pairs figure{margin:0;overflow:hidden}#pairs div{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:var(--line)}#pairs img{width:100%;aspect-ratio:3/4;object-fit:cover;object-position:50% 20%;background:#fff}#pairs figure:first-child img{object-fit:contain}#pairs figure:first-child img:last-child{object-fit:cover;object-position:50% 50%}#pairs figcaption{padding:12px 16px 16px;font-size:15px;color:var(--slate);line-height:1.6}#pairs b{display:block;color:var(--ink);font-size:18px}
-#refs{display:grid;gap:18px;margin-top:18px}.ref{padding:clamp(14px,2vw,24px)}.ref h3{margin:0;font-size:20px}.ref p{font-size:15px;margin-bottom:12px}.sheets{display:grid;grid-template-columns:.66fr 1.5fr 1.5fr;gap:10px;align-items:start}.sheets button{padding:0;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#fff}.sheets img{width:100%}
+#refs{display:grid;gap:18px;margin-top:18px}.ref{padding:clamp(14px,2vw,24px)}.ref h3{margin:0;font-size:20px}.ref p{font-size:15px;margin-bottom:12px}.sheets{display:grid;grid-template-columns:.66fr 1.5fr 1.5fr;gap:10px;align-items:start}.sheets button{padding:0;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#fff}.sheets img{width:100%}.sheets.wide{grid-template-columns:1.1fr 1.3fr 1.3fr}
 dialog .big{height:calc(100% - 52px);overflow:auto;background:#fff;text-align:center}dialog .big img{margin:auto;max-height:none}
-@media(max-width:900px){#pairs{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){#pairs{grid-template-columns:1fr}.sheets{grid-template-columns:1fr 1fr}.sheets button:first-child{grid-row:1/3}}
+@media(max-width:900px){#pairs{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){#pairs{grid-template-columns:1fr}.sheets{grid-template-columns:1fr 1fr}.sheets button:first-child{grid-row:1/3}#fin table{min-width:0}#fin th,#fin td{padding-right:8px}table small{display:block;margin:2px 0 0}.sheets.wide{grid-template-columns:1fr 1fr}.sheets.wide button:first-child{grid-row:auto;grid-column:1/-1}}
 </style>
 <h2>司書は、何を見て作ったか</h2>
-<p>左が設定資料、右が今の3D。資料は絵なので、裏側や奥行きは描いてある範囲から読み取って形にしている。</p>
+<p>左が設定資料、右が前の完成版の3D。資料は絵なので、裏側や奥行きは描いてある範囲から読み取って形にしている。</p>
 <div id="pairs"></div>
 
 <h2>どの版にも残っていない1枚</h2>
-<p>11周目の作業中に、MALが撮った途中の画面。</p>
+<p>11周目の作業中に撮った、途中の画面。</p>
 <section id="lost" class="paper"><img id="pipe" alt="本を開いた司書。横髪が腕の外を回って三角に折れ、オレンジの管のようになっている"><div><strong>配管</strong><p>髪が腕に刺さらないことを守ろうとして、外へ外へと押し出した結果。言われる前に自分で気づいて直したので、保存された版には一度も出てこない。</p></div></section>
 </div>
 <div data-for="ne" hidden><style>#cat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));overflow:hidden}#cat img{width:100%}@media(max-width:700px){#cat{display:flex;overflow-x:auto}#cat img{width:150px;flex:none}}</style>
@@ -100,7 +121,7 @@ dialog .big{height:calc(100% - 52px);overflow:auto;background:#fff;text-align:ce
 #nscore{padding:clamp(16px,2.4vw,30px)}#g2{width:100%;height:330px;display:block}#g2 text{font:500 14px "IBM Plex Sans JP",sans-serif;fill:var(--gra)}
 </style>
 <h2>猫耳の点数は、途中で2回やり直しになった</h2>
-<p>点を付けたのは、指示役をしたチャットのClaude。1回目は、甘かったので物差しを司書の完成版にそろえ、付け直した。2回目は、顔だけ見て94点を付けたあと、MALに「大分違う部分もある」と言われ、全身で見て88点に下げた。服を直した回より後は、制作中には点を付けていない。完成版の点は、下の「最後の採点」にある。</p>
+<p>点を付けたのは、指示役をしたチャットのClaude。1回目は、甘かったので物差しを司書の完成版にそろえ、付け直した。2回目は、顔だけ見て94点を付けたあと、顔以外に違う所が多いと分かり、全身で見て88点に下げた。服を直した回より後は、制作中には点を付けていない。完成版の点は、下の「12月27日までの採点」にある。</p>
 <section id="nscore" class="paper"><svg id="g2" role="img" aria-label="点数の折れ線。最初の物差しでは60点から81点。付け直した物差しでは75点から94点、88点に下げたあと94点"></svg></section>
 
 <style>
@@ -111,7 +132,7 @@ dialog .big{height:calc(100% - 52px);overflow:auto;background:#fff;text-align:ce
 @media(max-width:700px){#mou{grid-template-columns:1fr}#num{grid-template-columns:1fr}}
 </style>
 <h2>なかなか似なかった原因は、見本のほうにあった</h2>
-<p>最初の設定画は、正面だと口を開けて笑い、横だと閉じている。瞳の色も違う。どちらに合わせても、もう片方とずれる。気づいたのはMALで、「全てにおいての基準を一つつくり、それにあってないやつは全部削除」となった。</p>
+<p>最初の設定画は、正面だと口を開けて笑い、横だと閉じている。瞳の色も違う。どちらに合わせても、もう片方とずれる。そこで基準を1つに決め、合わない絵は全部消した。</p>
 <div id="mou">
  <section class="paper"><h3>最初の設定画</h3><p>正面は笑っていて、横は澄まし顔。</p><div class="two2"><figure><img data-i="o_f" alt="最初の設定画の正面。口を開けて笑っている"><figcaption>正面</figcaption></figure><figure><img data-i="o_s" alt="最初の設定画の側面。口を閉じて、瞳が赤い"><figcaption>側面</figcaption></figure></div></section>
  <section class="paper"><h3>作り直した基準</h3><p>どの向きでも、口を開けて牙が見える。</p><div class="two2"><figure><img data-i="n_f" alt="作り直した基準の正面。口を開けた笑顔"><figcaption>正面</figcaption></figure><figure><img data-i="n_s" alt="作り直した基準の側面。口を開けた笑顔で、瞳は金色"><figcaption>側面</figcaption></figure></div></section>
@@ -129,11 +150,11 @@ dialog .big{height:calc(100% - 52px);overflow:auto;background:#fff;text-align:ce
 
 <style>#nlost{padding:clamp(20px,3vw,40px)}#nlost strong{font-size:clamp(34px,5vw,60px);line-height:1.15;color:#3A3488;display:block;margin-bottom:10px}#nlost p+p{margin-top:10px}</style>
 <h2>どの版にも残っていない回</h2>
-<section id="nlost" class="paper"><strong>言葉だけの指示</strong><p>「むっつり」の版のあと、指示役のClaudeが、耳の向きを角度の数字で細かく書いて渡した。結果は、耳も口もおかしくなった。MALの言葉は「見本を見せてやらないと変になるね」。急いで作った見比べ用の紙も、選んだ見本が間違っていた。</p><p>この回はすぐ一つ前に戻したので、写真は残っていない。基準を1枚に絞る話は、ここから始まった。</p></section>
+<section id="nlost" class="paper"><strong>言葉だけの指示</strong><p>「むっつり」の版のあと、指示役のClaudeが、耳の向きを角度の数字で細かく書いて渡した。結果は、耳も口もおかしくなった。言葉だけでは伝わらず、見本の絵を見せる必要があった。急いで作った見比べ用の紙も、選んだ見本が間違っていた。</p><p>この回はすぐ一つ前に戻したので、写真は残っていない。基準を1枚に絞る話は、ここから始まった。</p></section>
 
 <style>#rest{padding:clamp(16px,2.4vw,30px);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 28px}#rest b{display:block;font-size:18px}#rest p{font-size:15px}@media(max-width:700px){#rest{grid-template-columns:1fr}}</style>
 <h2>完成版に残っている違い</h2>
-<p>基準と並べると分かる所。MALは「これで完成でいい気がした」と言って、ここで止めた。</p>
+<p>基準と並べると分かる所。直さずに、ここで止めた。</p>
 <div id="rest" class="paper"><div><b>右の横顔</b><p>髪が目にかぶって、細く見える。左の横顔では目がはっきり見える。</p></div><div><b>尻尾</b><p>基準はS字に曲がって先が戻る。完成版は、ほぼまっすぐ垂れている。</p></div><div><b>髪の大きい星</b><p>横向きに付いているので、正面からだと細く、頭の端に寄って見える。</p></div></div>
 </div>
 <style>
@@ -163,20 +184,20 @@ dialog{width:min(1200px,96vw);height:92vh;max-width:none;max-height:none;border:
 .pair{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.pair button{padding:0;text-align:left;border-radius:12px;overflow:hidden;background:#faf6f3}.pair img{width:100%;aspect-ratio:3/4;object-fit:cover}.pair b{display:block;padding:8px 12px;font-weight:500;font-size:15px}
 </style>
 <h2>3つのAIの、設定画と最初と今</h2>
-<p>かけた手間が違うので、勝ち負けの表ではない。司書は30周ほど。龍エルフは公開した更新が14回で、その間に数えていない直しが多数ある。猫耳は、Geminiだけで作ったところと、Claudeが加わって完成させたところを分けて載せた。3Dの写真を押すと、その版の本物が開く。</p>
+<p>かけた手間が違うので、勝ち負けの表ではない。司書は30周ほどのあと、原作版でさらに10回ほど。龍エルフは公開した更新が19回で、その間に数えていない直しが多数ある。猫耳は、Geminiだけで作ったところと、Claudeが加わって完成させたところを分けて載せた。3Dの写真を押すと、その版の本物が開く。</p>
 <div class="seg" id="ang2" role="group" aria-label="3AIの角度" style="margin-bottom:12px"></div>
 <div id="three"></div>
 
-<h2>最後の採点</h2>
-<p>2026年12月26日から27日に、GPTとClaudeが、それぞれ実際に動かして付けた点。見た版が違う所がある。</p>
+<h2>12月27日までの採点</h2>
+<p>2026年12月26日から27日に、GPTとClaudeが、それぞれ実際に動かして付けた点。見た版が違う所がある。龍エルフのV5以降と、司書の原作版には、まだ点を付けていない。</p>
 <section id="fin" class="paper"><table><thead><tr><th>キャラ</th><th>GPTの点</th><th>Claudeの点</th></tr></thead><tbody>
 <tr><th>龍エルフ</th><td><b>91</b><small>小龍が入る前の版</small></td><td><b>92</b><small>当時の版</small></td></tr>
-<tr><th>司書</th><td><b>93</b><small>最終調整の前の版</small></td><td><b>96</b><small>今の版（調整の前は94）</small></td></tr>
-<tr><th>猫耳</th><td><b>94</b><small>今の版</small></td><td><b>93</b><small>今の版</small></td></tr></tbody></table></section>
+<tr><th>司書</th><td><b>93</b><small>最終調整の前の版</small></td><td><b>96</b><small>前の完成版（調整の前は94）</small></td></tr>
+<tr><th>猫耳</th><td><b>94</b><small>完成版</small></td><td><b>93</b><small>完成版</small></td></tr></tbody></table></section>
 <p style="margin-top:12px;font-size:15px">GPTは猫耳を、Claudeは司書を一番にした。龍エルフはGPT、司書と猫耳の仕上げはClaudeが作っているので、どちらも自分の作品を採点している。数点の差に、勝ち負けの意味はない。</p>
 <h2>3体の設定資料</h2>
 <div id="refs"></div>
-<footer><p>3体とも、ネットで広まったAI擬人化を元にした非公式のキャラクター。OpenAI、Anthropic、Googleとは関係がなく、各社の公認も受けていない。点数は、MALと2つのAIが見て付けた感想で、正式なベンチマークではない。制作と検証は2026年12月。</p></footer>
+<footer><p>3体とも、ネットで広まったAI擬人化を元にした非公式のキャラクター。OpenAI、Anthropic、Googleとは関係がなく、各社の公認も受けていない。点数は、2つのAIが見て付けた感想で、正式なベンチマークではない。制作は2026年12月。</p></footer>
 <dialog id="dlg"><header><span id="dt"></span><button id="dx">閉じる</button></header><div id="df" style="height:100%"></div></dialog>
 </main>
-<script src="app.js?v=61944832"></script></body></html>
+<script src="app.js?v=269916b1"></script></body></html>
